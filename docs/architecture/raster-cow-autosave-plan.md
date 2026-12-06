@@ -234,7 +234,8 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 ### 8.2 已验证的迁移单元
 
-- Phase 1：`core/raster-packed-edit.ts` 对旧后端提供局部索引读、规范化后的点写和同行填充；首次写入时才标记变更并重新绑定存储，回调返回或抛错后不可再使用写入口。实心画笔与 `floodFillSolidRuns` 已接入。通用填充、历史回放等其他路径仍在迁移范围内。
+- Phase 1：`core/raster-packed-edit.ts` 对旧后端提供局部索引读、规范化后的点写和同行填充；首次写入时才标记变更并重新绑定存储，回调返回或抛错后不可再使用写入口。首批接入实心画笔与 `floodFillSolidRuns`。
+- 填充与平移：`tools-fill.ts` 在必要的图层扩展后开启写作用域。通用填充的 Map/紧凑点记录器、实心游程、选区清除/填色及颜色替换均经该入口写入。选区平移的预览、还原、提交和不透明剪贴板助手也不再保留可写像素视图。`fill-translation-replay.test.ts` 在 136×70 的 RGBA 和 Indexed 图层上跨越 x=64、128 与 y=64，逐像素核对连通填充、断开的同色像素、重叠移动的预览/还原、提交及 undo/redo。移动的期望值从独立的移动前副本构造。D3 命令 `pnpm check:dev -- --risk=high src/renderer/src/core/{history.ts,fill-pixel-recorder.ts,tools-fill.ts,tools-selection-transform-translation.ts,tools-selection-transform-opaque-clipboard.ts,fill-translation-replay.test.ts,fill-history-regression.test.ts,fill-compact-history.test.ts,selection-transform-commit.test.ts,tools.test.ts}`：模块边界与 Web 类型检查通过，5 文件 166 项通过。此处验证的是生产工具经旧后端写入口跨边界的像素语义，非生产 Tile COW 性能数据。
 - `history.ts` 的 `commitPixelEdit` 现在在每次 undo/redo 时解析目标帧，在一个同步写作用域内依次调用 `fillRow`、`copyRow`、`write`；取消未提交的编辑也通过该入口回放。按当前存储原点求交集，包括起点已被裁掉、尾部仍可见的游程；undo 逆序应用重叠游程。矩形补丁按原生格式批量复制，不做颜色再量化。`history-raster-replay.test.ts` 验证偏移后重叠游程、点与矩形混合回放和两种颜色格式。D3 类型检查及 6 文件 29 项定向测试通过。持久化日志的 `hydrateLocalHistoryDelta` 是另一条待迁移路径。
 - Phase 2 独立组件：`core/raster-storage/tiled.ts` 按 64² 瓦片、每页 256 个索引槽组织不可变版本。页和瓦片无公共可变视图；修改在同步回调内进行，异常丢弃草稿，相同最终值复用旧版本，局部编辑只替换相关页及瓦片。上传接口返回副本，保留旧版本即可取其原始像素。本组件尚未成为文档的权威存储。
 - 持久化历史：`hydrateLocalHistoryDelta` 将图层、Cel 与动画蒙版的连续字节补丁按目标归入同步写作用域。偏移以视图起点为准，可以跨像素或只改部分通道；撤销按逆序执行，在目标切换、几何修改或存储替换前完成前一批写入。旧日志可经已省略 surface 的链接 Cel 找到源 Cel。整存储替换在同一组别名间共用一个克隆。其他类型资源的通用字节补丁仍按旧路径回放。

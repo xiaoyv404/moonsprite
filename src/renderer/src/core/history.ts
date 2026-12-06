@@ -527,11 +527,11 @@ export function preparePixelEdit(document: SpriteDocument, edit: PixelEdit): voi
 }
 
 /** Records a pixel when the caller already has its current packed value. */
-export function recordPixelKnownCurrent(document: SpriteDocument, layer: RasterLayer, edit: PixelEdit, index: number, current: number, next: number): boolean {
+export function recordPixelKnownCurrent(document: SpriteDocument, layer: RasterLayer, edit: PixelEdit, index: number, current: number, next: number, raster?: PackedRasterEdit): boolean {
   preparePixelEdit(document, edit)
   next = normalizeLayerPackedValue(document, layer, next)
   if (current === next) return false
-  if (!edit.dirtyRect) markLayerContentChanged(layer)
+  if (!raster && !edit.dirtyRect) markLayerContentChanged(layer)
   // Bounds can also have been cached by a preview between writes in one edit.
   // Never publish the previous bounds under the new pixel content revision.
   invalidateRasterContentBounds(layer)
@@ -551,7 +551,8 @@ export function recordPixelKnownCurrent(document: SpriteDocument, layer: RasterL
     dirty.width = right - left
     dirty.height = bottom - top
   }
-  writeLayerPacked(document, layer, index, next)
+  if (raster) raster.write(index, next)
+  else writeLayerPacked(document, layer, index, next)
   return true
 }
 

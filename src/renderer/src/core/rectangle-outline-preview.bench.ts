@@ -11,3 +11,17 @@ describe('512×512 rectangle drag preview geometry', () => {
     }, { time: 500, iterations: 10 })
   }
 })
+
+describe('512×512 related shape drag preview geometry', () => {
+  const bounds = { x: 32, y: 32, width: 512, height: 512 }
+  for (const [name, kind, angle, radius] of [
+    ['ellipse', 'ellipse-outline', 0, 0],
+    ['rounded rectangle', 'rectangle-outline', 0, 48],
+    ['rotated rectangle', 'rectangle-outline', 35, 0],
+    ['filled ellipse contour control', 'ellipse', 0, 0]
+  ] as const) for (const width of [1, 2, 64]) {
+    bench(`${name} / ${width}px`, () => {
+      if (!unboundedShapePreview(bounds, kind, angle, radius, width).length) throw new Error('missing contour')
+    }, { time: 500, iterations: 10 })
+  }
+})

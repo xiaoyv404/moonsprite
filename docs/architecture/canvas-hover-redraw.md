@@ -51,3 +51,8 @@ pnpm exec vitest run src/renderer/src/components/{canvas-idle-hover,canvas-rende
 每迁移一项，同时更新上表和断言：30 次移动都推进端点/光标与坐标；纯光标路径主画布与预览请求均为零；局部预览路径主画布为零，并核对新位置和上一位置像素。切片、橡皮 Shift、瓦片图层等回退须继续刷新。新增视觉路径需与旧主帧对照连续移动、离开、切工具、缩放、旋转、选区/蒙版和特殊层，检查残影及层级。
 
 `useCanvasRenderEngine.scheduleDraw` 会用 rAF 合并请求。因此表中 30 次请求不等于 30 帧，也不能换算 FPS。要判断用户工程是否变流畅，需要在同一生产 Tauri 构建条件、工程、图层、缩放及笔刷下，对比真实鼠标按住 Shift 移动的帧间隔（如 p95）和长帧数，单独记录点击落笔；当前无该样本。
+## 大尺寸实心铅笔
+
+主画布请求为 0 时，预览层本身仍可能昂贵。普通实心铅笔的填色现在按笔尖缓存连续同宽行，移动时按画布边缘裁切，仍只填充一次，避免半透明颜色叠加。1024 px 方笔完整落在画布内时，30 次移动的填色矩形由逐行的 30,720 个减为 30 个。圆笔的矩形数取决于轮廓。这个计数不包括描边、Shift 连线或按住拖画的笔迹写入，也不是桌面帧率。
+
+复验：`pnpm exec vitest run src/renderer/src/components/{canvas-solid-tip-fill,useCanvasBrushOverlay}.test.ts`。覆盖分数缩放、非等比设备像素、画布裁切和前后覆盖像素对照。

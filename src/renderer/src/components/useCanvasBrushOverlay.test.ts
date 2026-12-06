@@ -171,12 +171,19 @@ it.each(['pencil', 'eraser'] as const)('keeps solid %s hover and drawing on the 
   const [x, y, width, height] = context.clearRect.mock.lastCall!
   expect(width * height).toBeLessThan(80 * 80)
   for (const [px, py] of oldOutline) { expect(px).toBeGreaterThan(x); expect(px).toBeLessThan(x + width); expect(py).toBeGreaterThan(y); expect(py).toBeLessThan(y + height) }
-  const oldWidth = Math.max(...context.rect.mock.calls.map(call => call[2]))
+  const outlineWidth = () => {
+    const xs = context.moveTo.mock.calls.map(([px]) => px)
+    return Math.max(...xs) - Math.min(...xs)
+  }
+  context.moveTo.mockClear()
+  act(() => result.current.brushPreviewDrawRef.current())
+  const oldWidth = outlineWidth()
   context.rect.mockClear()
   input.modifierBrushSize = { x: 0, y: 0, size: 8 }
   queueCanvasBrushSize(input, session, 12, canvas, true)
+  context.moveTo.mockClear()
   act(() => result.current.brushPreviewDrawRef.current())
-  expect(Math.max(...context.rect.mock.calls.map(call => call[2]))).toBeGreaterThan(oldWidth)
+  expect(outlineWidth()).toBeGreaterThan(oldWidth)
   expect(session.brushSize).toBe(8)
   act(() => flushCanvasBrushSize(input))
   input.modifierBrushSize = null
@@ -223,8 +230,8 @@ it.each(['pencil', 'eraser'] as const)('keeps solid %s hover and drawing on the 
   act(() => useWorkspace.setState({ sessions: [session, other], activeId: other.document.id }))
   input.pointer.visible = true
   input.drag = null
-  context.rect.mockClear()
+  context.moveTo.mockClear()
   act(() => result.current.brushPreviewDrawRef.current())
-  expect(Math.max(...context.rect.mock.calls.map(call => call[2]))).toBeGreaterThan(oldWidth * 2)
+  expect(outlineWidth()).toBeGreaterThan(oldWidth * 2)
   expect(useWorkspace.getState().activeId).toBe(other.document.id)
 })

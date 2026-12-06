@@ -1,5 +1,6 @@
 import type { BrushPaintMode, BrushTexture, FillPatternMode, FillPatternSettings, ImageBrush, ImageBrushSettings } from '@shared/types-brush'
 import type { RasterLayer } from '@shared/types-layer'
+import { withPackedRasterEdit } from './raster-packed-edit'
 import type { RgbaColor } from '@shared/types-color'
 import type { SelectionMask, SelectionRect } from '@shared/types-selection'
 import type { SpriteDocument } from '@shared/types-document'
@@ -235,13 +236,10 @@ const floodFillPackedSolidRuns = (document: SpriteDocument, layer: RasterLayer, 
   return edit
 }
 
-const floodFillSolidRuns = (document: SpriteDocument, layer: RasterLayer, startX: number, startY: number, target: number, next: number, selection: SelectionMask | null | undefined, contiguous: boolean): PixelEdit | null => {
+const floodFillSolidRuns = (document: SpriteDocument, layer: RasterLayer, startX: number, startY: number, target: number, next: number, selection: SelectionMask | null | undefined, contiguous: boolean): PixelEdit | null => withPackedRasterEdit(layer, raster => {
   const edit = beginPixelEdit(layer.id)
   preparePixelEdit(document, edit)
   const runs = [] as NonNullable<PixelEdit['runs']>
-  const rgbaWords = layer.format === 'rgba' && layer.pixels.byteOffset % 4 === 0
-    ? new Uint32Array(layer.pixels.buffer as ArrayBuffer, layer.pixels.byteOffset, layer.pixels.byteLength / 4)
-    : null
   const visibleLeft = Math.max(0, layer.offsetX)
   const visibleTop = Math.max(0, layer.offsetY)
   const visibleRight = Math.min(document.width, layer.offsetX + layer.width)
@@ -255,31 +253,22 @@ const floodFillSolidRuns = (document: SpriteDocument, layer: RasterLayer, startX
     if (x < selection.x || y < selection.y || x >= selection.x + selection.width || y >= selection.y + selection.height) return false
     return !selection.mask || selection.mask[(y - selection.y) * selection.width + x - selection.x] === 1
   }
-  const readLocal = (index: number): number => layer.format === 'indexed'
-    ? layer.pixels[index]
-    : rgbaWords ? rgbaWords[index] : readLayerPacked(document, layer, index)
   const matchesLocal = (x: number, y: number): boolean => {
     if (x < localLeft || y < localTop || x >= localRight || y >= localBottom) return false
     const canvasX = x + layer.offsetX
     const canvasY = y + layer.offsetY
-    return selected(canvasX, canvasY) && readLocal(y * layer.width + x) === target
+    return selected(canvasX, canvasY) && raster.read(y * layer.width + x) === target
   }
   let dirtyLeft = document.width
   let dirtyTop = document.height
   let dirtyRight = 0
   let dirtyBottom = 0
   const normalizedNext = normalizeLayerPackedValue(document, layer, next)
-  const writeRun = (index: number, length: number): void => {
-    if (layer.format === 'indexed') layer.pixels.fill(normalizedNext, index, index + length)
-    else if (rgbaWords) rgbaWords.fill(normalizedNext, index, index + length)
-    else writeLayerPackedRun(document, layer, index, length, normalizedNext)
-  }
   const fillSpan = (left: number, right: number, y: number): void => {
     if (left < localLeft || right >= localRight || y < localTop || y >= localBottom) return
     const length = right - left + 1
-    if (runs.length === 0) markLayerContentChanged(layer)
     const index = y * layer.width + left
-    writeRun(index, length)
+    raster.fillRow(index, length, normalizedNext)
     runs.push({ index, length, before: target, after: normalizedNext })
     const canvasLeft = left + layer.offsetX
     const canvasTop = y + layer.offsetY
@@ -351,7 +340,7 @@ const floodFillSolidRuns = (document: SpriteDocument, layer: RasterLayer, startX
   edit.runs = runs
   edit.dirtyRect = { x: dirtyLeft, y: dirtyTop, width: dirtyRight - dirtyLeft, height: dirtyBottom - dirtyTop }
   return edit
-}
+})
 
 export interface FloodFillRegionOptions {
   patternBrushes?: readonly ImageBrush[]

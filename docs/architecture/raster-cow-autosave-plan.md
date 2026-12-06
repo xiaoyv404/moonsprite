@@ -232,6 +232,12 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 下一批先把点写与同行游程收敛到同步且不返回裸视图的写入口，再接入画笔快路径。Tileset/Tilemap、调色板重映射、Lua/扩展回写和行访问回调的所有消费者仍需逐项跟踪；此表不是全仓不存在逃逸写入的证明。
 
+### 8.2 已验证的迁移单元
+
+- Phase 1：`core/raster-packed-edit.ts` 对旧后端提供局部索引读、规范化后的点写和同行填充；首次写入时才标记变更并重新绑定存储，回调返回或抛错后不可再使用写入口。实心画笔与 `floodFillSolidRuns` 已接入。通用填充、历史回放等其他路径仍在迁移范围内。
+- Phase 2 独立组件：`core/raster-storage/tiled.ts` 按 64² 瓦片、每页 256 个索引槽组织不可变版本。页和瓦片无公共可变视图；修改在同步回调内进行，异常丢弃草稿，相同最终值复用旧版本，局部编辑只替换相关页及瓦片。上传接口返回副本，保留旧版本即可取其原始像素。本组件尚未成为文档的权威存储。
+- 定向证据：稀疏仅读保持未展开；未对齐子视图的 RGBA 写入保留前后哨兵；边缘 65² 工程跨两瓦片的写入仅分配 `(64+1)*4` 草稿字节；固定种子 25 批 × 18 次写入与稠密参考逐像素一致。连同实心画笔、对称、填充和历史相关回归共 6 文件 163 项通过。后续生产接入仍须实测热路径开销和恢复一致性。
+
 建议模块：`core/raster-storage/`（types、tile、directory、storage、mutation、read-region、adapters）、`core/document-snapshot/`（capture、lifecycle）、`core/project-worker-sync/`（protocol、upload-scheduler、cache-index）。保留 `runtime-raster.ts` 读取兼容层及既有 Worker client；Core 不依赖 React、Store 或 platform，Store 协调文档事务，平台层负责 IPC。诊断采用现有 core/platform 分层，测试和基准放邻近模块，不新建重复体系。
 
 ## 9. 测试与性能验收

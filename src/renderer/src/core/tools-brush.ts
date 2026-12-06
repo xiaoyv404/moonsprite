@@ -4,7 +4,8 @@ import type { RgbaColor } from '@shared/types-color'
 import type { SelectionMask, SelectionRect } from '@shared/types-selection'
 import type { SpriteDocument } from '@shared/types-document'
 import type { TileRepeatMode } from '@shared/types-raster'
-import { getPaletteEntry, layerIndexAt, markLayerContentChanged, normalizeLayerPackedValue, paletteColorIdForCanvas, readLayerColor, readLayerPacked, writeLayerPacked } from './document-model'
+import { getPaletteEntry, layerIndexAt, markLayerContentChanged, normalizeLayerPackedValue, paletteColorIdForCanvas, readLayerColor, readLayerPacked } from './document-model'
+import { withPackedRasterEdit } from './raster-packed-edit'
 import { preparePixelEdit, recordPixel, type PixelEdit } from './history'
 import { isInBounds, packColor, unpackColor } from './raster'
 import { continuousLinePoints, continuousLinePointsWithFixForLineBrush, rasterLinePoints } from './selection'
@@ -247,7 +248,7 @@ export function paintBrush(
       solidBrushOccupancyCache.set(occupancyKey, occupancy)
     }
   }
-  if (solidStampKey) {
+  if (solidStampKey) return withPackedRasterEdit(layer, raster => {
     preparePixelEdit(document, edit)
     const solidValue = solidPackedValue
     const trackCoverage = isSplitBrushEdit(edit) || solidValue === null || Boolean(selection) || Math.abs(geometryAngle % 360) >= 0.0001 || brushCoverageByEdit.has(edit)
@@ -260,11 +261,7 @@ export function paintBrush(
       }
       return rowSpans[localY]
     }
-    const packedPixels = layer.format === 'rgba' && layer.pixels.byteOffset % 4 === 0
-      ? new Uint32Array(layer.pixels.buffer as ArrayBuffer, layer.pixels.byteOffset, layer.pixels.byteLength / 4)
-      : null
     let changed = false
-    let storageChanged = false
     let dirtyLeft = Number.POSITIVE_INFINITY
     let dirtyTop = Number.POSITIVE_INFINITY
     let dirtyRight = Number.NEGATIVE_INFINITY
@@ -292,35 +289,20 @@ export function paintBrush(
           } else packedValue = paintLayerValue(document, layer, edit, index, stampedColor)
           packedValue = normalizeLayerPackedValue(document, layer, packedValue)
         }
-        const current = layer.format === 'indexed' ? layer.pixels[index] : packedPixels ? packedPixels[index] : readLayerPacked(document, layer, index)
+        const current = raster.read(index)
         if (current === packedValue) continue
         if (solidPointRecorder) {
           appendSolidPoint(solidPointRecorder, index, current)
-          if (!storageChanged) {
-            markLayerContentChanged(layer)
-            storageChanged = true
-          }
-          if (layer.format === 'indexed') layer.pixels[index] = packedValue
-          else if (packedPixels) packedPixels[index] = packedValue
-          else writeLayerPacked(document, layer, index, packedValue)
+          raster.write(index, packedValue)
           rowChanged = true
           rowDirtyLeft = Math.min(rowDirtyLeft, px)
           rowDirtyRight = Math.max(rowDirtyRight, px + 1)
           continue
         }
         if (!trackCoverage && edit.before.has(index)) continue
-        // A loaded layer may still use sparse runtime storage. Materialize it
-        // before the first direct write so the write is not lost in the
-        // placeholder pixel buffer when the runtime storage is detached.
-        if (!storageChanged) {
-          markLayerContentChanged(layer)
-          storageChanged = true
-        }
         if (!edit.before.has(index)) edit.before.set(index, current)
         edit.after.set(index, packedValue)
-        if (layer.format === 'indexed') layer.pixels[index] = packedValue
-        else if (packedPixels) packedPixels[index] = packedValue
-        else writeLayerPacked(document, layer, index, packedValue)
+        raster.write(index, packedValue)
         rowChanged = true
         rowDirtyLeft = Math.min(rowDirtyLeft, px)
         rowDirtyRight = Math.max(rowDirtyRight, px + 1)
@@ -374,8 +356,7 @@ export function paintBrush(
     }
     if (occupancy && solidStampKey) lastBrushStampByEdit.set(edit, { key: solidStampKey, stampX, stampY, width: stamp.width, height: stamp.height, occupied: occupancy, selection })
     if (solidPointRecorder) edit.points = { indices: solidPointRecorder.indices, before: solidPointRecorder.before, after: solidPointRecorder.after, count: solidPointRecorder.count }
-    return
-  }
+  })
   const offsets = brushMaskOffsets(size, shape, texture, textureScale, stampX, stampY, imageBrush, imageBrushSettings, proceduralAntialiasStrength, brushPaintMode, patternOrigin?.x ?? stampX, patternOrigin?.y ?? stampY, brushDither, angle, optimizedRotation)
   for (const offset of offsets) {
     const scaledCoverage = Math.round(offset.coverage * normalizedOpacityScale)

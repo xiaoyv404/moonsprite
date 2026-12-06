@@ -1,0 +1,106 @@
+import type { RasterFormat } from '@shared/types-raster'
+
+const tileSize = 64, pageSize = 256
+let nextVersion = 0
+const version = () => {
+  if (nextVersion === Number.MAX_SAFE_INTEGER) throw new RangeError('Raster version exhausted')
+  return ++nextVersion
+}
+interface Tile { id: number; pixels: Uint32Array }
+type Page = Map<number, Tile>
+type Directory = Map<number, Page>
+export interface TileMutation {
+  read(x: number, y: number): number
+  write(x: number, y: number, packed: number): void
+  fillRow(x: number, y: number, count: number, packed: number): void
+}
+
+/** Immutable publication. Keeping the object keeps the exact version; no mutable
+ * tile data, page or draft is exported. Both formats store raw 32-bit words. */
+export class TiledRaster {
+  readonly id = version()
+  readonly tileSize = tileSize
+  readonly #pages: Directory
+  private constructor(readonly width: number, readonly height: number, readonly format: RasterFormat, pages: Directory) {
+    this.#pages = pages
+    Object.freeze(this)
+  }
+  static empty(width: number, height: number, format: RasterFormat): TiledRaster {
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || !Number.isSafeInteger(width * height)) throw new RangeError('Invalid raster dimensions')
+    return new TiledRaster(width, height, format, new Map())
+  }
+  #index(x: number, y: number) {
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x >= this.width || y < 0 || y >= this.height) throw new RangeError('Pixel outside raster')
+    return Math.floor(y / tileSize) * Math.ceil(this.width / tileSize) + Math.floor(x / tileSize)
+  }
+  #tile(i: number) { return this.#pages.get(Math.floor(i / pageSize))?.get(i) }
+  #stride(x: number) { return Math.min(tileSize, this.width - (x - x % tileSize)) }
+  read(x: number, y: number): number {
+    return this.#tile(this.#index(x, y))?.pixels[(y % tileSize) * this.#stride(x) + x % tileSize] ?? 0
+  }
+  *tiles() {
+    for (const page of this.#pages.values()) for (const [index, tile] of page) yield { index, id: tile.id, byteLength: tile.pixels.byteLength }
+  }
+  /** The only bytes leaving storage are independently transferable copies. */
+  copyTile(index: number): Uint32Array | undefined { return this.#tile(index)?.pixels.slice() }
+
+  edit(action: (mutation: TileMutation) => void) {
+    const drafts = new Map<number, Uint32Array>()
+    let open = true
+    const check = () => { if (!open) throw new Error('Raster mutation closed') }
+    const fillRow = (x: number, y: number, count: number, value: number) => {
+      check(); this.#index(x, y)
+      if (!Number.isInteger(count) || count < 0 || count > this.width - x) throw new RangeError('Run outside row')
+      value >>>= 0
+      while (count > 0) {
+        const i = this.#index(x, y), width = this.#stride(x), n = Math.min(count, width - x % tileSize)
+        const from = (y % tileSize) * width + x % tileSize
+        let draft = drafts.get(i)
+        if (!draft) {
+          const original = this.#tile(i)?.pixels
+          let j = 0
+          while (j < n && (original?.[from + j] ?? 0) === value) j++
+          if (j < n) {
+            draft = original?.slice() ?? new Uint32Array(width * Math.min(tileSize, this.height - (y - y % tileSize)))
+            drafts.set(i, draft)
+          }
+        }
+        draft?.fill(value, from, from + n)
+        x += n; count -= n
+      }
+    }
+    try {
+      const result: unknown = action({
+        read: (x, y) => { check(); return drafts.get(this.#index(x,y))?.[(y % tileSize) * this.#stride(x) + x % tileSize] ?? this.read(x,y) },
+        write: (x, y, value) => fillRow(x, y, 1, value), fillRow
+      })
+      if (result && typeof (result as PromiseLike<unknown>).then === 'function') throw new Error('Raster mutations must be synchronous')
+    } finally { open = false }
+
+    let pages: Directory | undefined
+    const changedPages = new Map<number, Page>()
+    const changedIndices: number[] = []
+    for (const [i, pixels] of drafts) {
+      const previous = this.#tile(i)?.pixels
+      let changed = false, nonzero = false
+      for (let p = 0; p < pixels.length && !(changed && nonzero); p++) {
+        changed ||= pixels[p] !== (previous?.[p] ?? 0)
+        nonzero ||= pixels[p] !== 0
+      }
+      if (!changed) continue
+      pages ??= new Map(this.#pages)
+      const key = Math.floor(i / pageSize)
+      let page = changedPages.get(key)
+      if (!page) { page = new Map(this.#pages.get(key)); changedPages.set(key, page) }
+      if (nonzero) page.set(i, { id: version(), pixels })
+      else page.delete(i)
+      changedIndices.push(i)
+    }
+    for (const [key, page] of changedPages) {
+      if (page.size) pages!.set(key, page)
+      else pages!.delete(key)
+    }
+    return { storage: pages ? new TiledRaster(this.width, this.height, this.format, pages) : this, changedIndices,
+      draftTiles: drafts.size, draftBytes: Array.from(drafts.values()).reduce((n, pixels) => n + pixels.byteLength, 0) }
+  }
+}

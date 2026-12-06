@@ -96,8 +96,10 @@ export function createWorkspaceSessionCommands({ get, set, recording, services: 
         }
         get().addSession(document)
         recordUsageEvent('newProject')
+        return document.id
       } catch (error) {
-        set({ message: error instanceof Error ? error.message : tr('workspace.canvasCreateError') })
+        set({ message: error instanceof Error ? error.message : typeof error === 'string' && error ? error : tr('workspace.canvasCreateError') })
+        return null
       }
     },
 

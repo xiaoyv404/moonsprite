@@ -12,9 +12,10 @@ import {
   isLayerEffectivelyLocked,
   layerIndexAt,
   markLayerContentChanged,
-  readLayerPacked,
-  writeLayerPacked
+  normalizeLayerPackedValue,
+  readLayerPacked
 } from './document-model'
+import { withPackedRasterEdit } from './raster-packed-edit'
 import { beginPixelEdit, preparePixelEdit, type PixelEdit } from './history'
 import { isInBounds, pixelIndex } from './raster'
 import { selectionContains } from './selection'
@@ -111,15 +112,6 @@ export function applySelectionTranslationCommit(
     ? new Set(document.palette.filter((entry) => entry.id !== 0 && entry.color.a !== 0).map((entry) => entry.id))
     : null
   const isOpaque = (value: number): boolean => layer.format === 'rgba' ? (value >>> 24) !== 0 : opaquePaletteIds!.has(value)
-  const packedPixels = layer.format === 'rgba' && layer.pixels.byteOffset % 4 === 0
-    ? new Uint32Array(layer.pixels.buffer as ArrayBuffer, layer.pixels.byteOffset, layer.pixels.byteLength / 4)
-    : null
-  const readPacked = (index: number): number => layer.format === 'indexed' ? layer.pixels[index] : packedPixels ? packedPixels[index] : readLayerPacked(document, layer, index)
-  const writePacked = (index: number, value: number): void => {
-    if (layer.format === 'indexed') layer.pixels[index] = value
-    else if (packedPixels) packedPixels[index] = value
-    else writeLayerPacked(document, layer, index, value)
-  }
   const nextValueAt = (x: number, y: number, before: number): number => {
     let next = before
     if (!copy) {
@@ -147,88 +139,90 @@ export function applySelectionTranslationCommit(
   let dirtyTop = Number.POSITIVE_INFINITY
   let dirtyRight = Number.NEGATIVE_INFINITY
   let dirtyBottom = Number.NEGATIVE_INFINITY
-  for (const region of regions) {
-    for (let y = region.y; y < region.y + region.height; y += 1) {
-      let index = (y - layer.offsetY) * layer.width + region.x - layer.offsetX
-      for (let x = region.x; x < region.x + region.width; x += 1, index += 1) {
-        const before = readPacked(index)
-        if (nextValueAt(x, y, before) === before) continue
-        changedCount += 1
-        dirtyLeft = Math.min(dirtyLeft, x)
-        dirtyTop = Math.min(dirtyTop, y)
-        dirtyRight = Math.max(dirtyRight, x + 1)
-        dirtyBottom = Math.max(dirtyBottom, y + 1)
+  return withPackedRasterEdit(layer, raster => {
+    for (const region of regions) {
+      for (let y = region.y; y < region.y + region.height; y += 1) {
+        let index = (y - layer.offsetY) * layer.width + region.x - layer.offsetX
+        for (let x = region.x; x < region.x + region.width; x += 1, index += 1) {
+          const before = raster.read(index)
+          if (nextValueAt(x, y, before) === before) continue
+          changedCount += 1
+          dirtyLeft = Math.min(dirtyLeft, x)
+          dirtyTop = Math.min(dirtyTop, y)
+          dirtyRight = Math.max(dirtyRight, x + 1)
+          dirtyBottom = Math.max(dirtyBottom, y + 1)
+        }
       }
     }
-  }
-  if (changedCount === 0) return null
+    if (changedCount === 0) return null
 
-  const edit = beginPixelEdit(layer.id)
-  preparePixelEdit(document, edit)
-  edit.dirtyRect = { x: dirtyLeft, y: dirtyTop, width: dirtyRight - dirtyLeft, height: dirtyBottom - dirtyTop }
-  const area = regions.reduce((sum, region) => sum + region.width * region.height, 0)
-  const useDenseRegion = regions.length === 1 && changedCount > area / 4
-  markLayerContentChanged(layer)
-  if (useDenseRegion) {
-    const region = regions[0]
-    const beforeValues = new Uint32Array(area)
-    const afterValues = new Uint32Array(area)
-    const changed = new Uint8Array(area)
-    let offset = 0
-    for (let y = region.y; y < region.y + region.height; y += 1) {
-      let index = (y - layer.offsetY) * layer.width + region.x - layer.offsetX
-      for (let x = region.x; x < region.x + region.width; x += 1, index += 1, offset += 1) {
-        const before = readPacked(index)
-        const after = nextValueAt(x, y, before)
-        beforeValues[offset] = before
-        afterValues[offset] = after
-        if (after === before) continue
-        changed[offset] = 1
-        writePacked(index, after)
+    const edit = beginPixelEdit(layer.id)
+    preparePixelEdit(document, edit)
+    edit.dirtyRect = { x: dirtyLeft, y: dirtyTop, width: dirtyRight - dirtyLeft, height: dirtyBottom - dirtyTop }
+    const area = regions.reduce((sum, region) => sum + region.width * region.height, 0)
+    const useDenseRegion = regions.length === 1 && changedCount > area / 4
+    if (useDenseRegion) {
+      const region = regions[0]
+      const beforeValues = new Uint32Array(area)
+      const afterValues = new Uint32Array(area)
+      const changed = new Uint8Array(area)
+      let offset = 0
+      for (let y = region.y; y < region.y + region.height; y += 1) {
+        let index = (y - layer.offsetY) * layer.width + region.x - layer.offsetX
+        for (let x = region.x; x < region.x + region.width; x += 1, index += 1, offset += 1) {
+          const before = raster.read(index)
+          const after = nextValueAt(x, y, before)
+          beforeValues[offset] = before
+          afterValues[offset] = after
+          if (after === before) continue
+          changed[offset] = 1
+          raster.write(index, after)
+        }
+      }
+      const storageOrigin = getLayerStorageOrigin(layer)
+      edit.denseRegion = {
+        x: region.x - layer.offsetX + storageOrigin.x,
+        y: region.y - layer.offsetY + storageOrigin.y,
+        width: region.width,
+        height: region.height,
+        before: beforeValues,
+        after: afterValues,
+        changed,
+        count: changedCount
+      }
+      return edit
+    }
+
+    const indices = new Uint32Array(changedCount)
+    const beforeValues = new Uint32Array(changedCount)
+    const afterValues = new Uint32Array(changedCount)
+    let changedOffset = 0
+    for (const region of regions) {
+      for (let y = region.y; y < region.y + region.height; y += 1) {
+        let index = (y - layer.offsetY) * layer.width + region.x - layer.offsetX
+        for (let x = region.x; x < region.x + region.width; x += 1, index += 1) {
+          const before = raster.read(index)
+          const after = nextValueAt(x, y, before)
+          if (after === before) continue
+          indices[changedOffset] = index
+          beforeValues[changedOffset] = before
+          afterValues[changedOffset] = after
+          raster.write(index, after)
+          changedOffset += 1
+        }
       }
     }
-    const storageOrigin = getLayerStorageOrigin(layer)
-    edit.denseRegion = {
-      x: region.x - layer.offsetX + storageOrigin.x,
-      y: region.y - layer.offsetY + storageOrigin.y,
-      width: region.width,
-      height: region.height,
-      before: beforeValues,
-      after: afterValues,
-      changed,
-      count: changedCount
-    }
+    edit.points = { indices, before: beforeValues, after: afterValues, count: changedCount }
     return edit
-  }
-
-  const indices = new Uint32Array(changedCount)
-  const beforeValues = new Uint32Array(changedCount)
-  const afterValues = new Uint32Array(changedCount)
-  let changedOffset = 0
-  for (const region of regions) {
-    for (let y = region.y; y < region.y + region.height; y += 1) {
-      let index = (y - layer.offsetY) * layer.width + region.x - layer.offsetX
-      for (let x = region.x; x < region.x + region.width; x += 1, index += 1) {
-        const before = readPacked(index)
-        const after = nextValueAt(x, y, before)
-        if (after === before) continue
-        indices[changedOffset] = index
-        beforeValues[changedOffset] = before
-        afterValues[changedOffset] = after
-        writePacked(index, after)
-        changedOffset += 1
-      }
-    }
-  }
-  edit.points = { indices, before: beforeValues, after: afterValues, count: changedCount }
-  return edit
+  })
 }
 
 export function restoreSelectionTranslationPreview(document: SpriteDocument, preview: SelectionTranslationPreview): void {
   if (preview.count === 0) return
   const layer = getLayer(document, preview.layerId)
-  if (preview.count > 0) markLayerContentChanged(layer)
-  for (let offset = 0; offset < preview.count; offset += 1) writeLayerPacked(document, layer, preview.indices[offset], preview.before[offset])
+  withPackedRasterEdit(layer, raster => {
+    for (let offset = 0; offset < preview.count; offset++) raster.write(preview.indices[offset], normalizeLayerPackedValue(document, layer, preview.before[offset]))
+  })
 }
 
 export function applySelectionTranslationPreview(
@@ -277,165 +271,164 @@ export function applySelectionTranslationPreview(
     preview.indices = new Uint32Array(required)
     preview.before = new Uint32Array(required)
   }
-  const finishPreview = (): SelectionTranslationPreview => {
-    if (preview.count > 0) markLayerContentChanged(layer)
-    return preview
-  }
-  const insideClip = (x: number, y: number): boolean => !clipRect
-    || (x >= clipRect.x && y >= clipRect.y && x < clipRect.x + clipRect.width && y < clipRect.y + clipRect.height)
-  const capture = (canvasIndex: number): void => {
-    if (preview.marks[canvasIndex] === 1) return
-    const x = canvasIndex % document.width
-    const y = Math.floor(canvasIndex / document.width)
-    if (!insideClip(x, y)) return
-    const index = layerIndexAt(layer, x, y)
-    if (index === null) return
-    preview.marks[canvasIndex] = 1
-    preview.canvasIndices[preview.count] = canvasIndex
-    preview.indices[preview.count] = index
-    const before = readLayerPacked(document, layer, index)
-    preview.before[preview.count] = before
-    previewBeforeByCanvas.set(canvasIndex, before)
-    preview.count += 1
-  }
-  const writeCanvasPacked = (canvasIndex: number, value: number, composite = false): void => {
-    const x = canvasIndex % document.width
-    const y = Math.floor(canvasIndex / document.width)
-    if (!insideClip(x, y)) return
-    const index = layerIndexAt(layer, x, y)
-    if (index !== null) {
-      const destination = previewBeforeByCanvas.get(canvasIndex)
-      writeLayerPacked(document, layer, index, composite
-        ? compositeSelectionPixelOver(document, layer, !copy && source.origin !== 'clipboard' && selectionContains(source.selection, x, y) ? 0 : destination ?? readLayerPacked(document, layer, index), value)
-        : value)
+  return withPackedRasterEdit(layer, raster => {
+    const insideClip = (x: number, y: number): boolean => !clipRect
+      || (x >= clipRect.x && y >= clipRect.y && x < clipRect.x + clipRect.width && y < clipRect.y + clipRect.height)
+    const capture = (canvasIndex: number): void => {
+      if (preview.marks[canvasIndex] === 1) return
+      const x = canvasIndex % document.width
+      const y = Math.floor(canvasIndex / document.width)
+      if (!insideClip(x, y)) return
+      const index = layerIndexAt(layer, x, y)
+      if (index === null) return
+      preview.marks[canvasIndex] = 1
+      preview.canvasIndices[preview.count] = canvasIndex
+      preview.indices[preview.count] = index
+      const before = raster.read(index)
+      preview.before[preview.count] = before
+      previewBeforeByCanvas.set(canvasIndex, before)
+      preview.count += 1
     }
-  }
-  const sourceSelection = source.selection
-  if (tileRepeatMode !== 'off') {
-    const isTransparent = (value: number): boolean => layer.format === 'rgba'
-      ? (value >>> 24) === 0
-      : value === 0 || getPaletteEntry(document, value).color.a === 0
-    const forEachOpaqueSource = (visit: (localOffset: number, value: number) => void): void => {
-      if (source.opaqueOffsets.length > 0) {
-        for (let offset = 0; offset < source.opaqueOffsets.length; offset += 1) {
-          visit(source.opaqueOffsets[offset], source.opaqueValues[offset])
+    const writeCanvasPacked = (canvasIndex: number, value: number, composite = false): void => {
+      const x = canvasIndex % document.width
+      const y = Math.floor(canvasIndex / document.width)
+      if (!insideClip(x, y)) return
+      const index = layerIndexAt(layer, x, y)
+      if (index !== null) {
+        const destination = previewBeforeByCanvas.get(canvasIndex)
+        const next = composite
+          ? compositeSelectionPixelOver(document, layer, !copy && source.origin !== 'clipboard' && selectionContains(source.selection, x, y) ? 0 : destination ?? raster.read(index), value)
+          : value
+        raster.write(index, normalizeLayerPackedValue(document, layer, next))
+      }
+    }
+    const sourceSelection = source.selection
+    if (tileRepeatMode !== 'off') {
+      const isTransparent = (value: number): boolean => layer.format === 'rgba'
+        ? (value >>> 24) === 0
+        : value === 0 || getPaletteEntry(document, value).color.a === 0
+      const forEachOpaqueSource = (visit: (localOffset: number, value: number) => void): void => {
+        if (source.opaqueOffsets.length > 0) {
+          for (let offset = 0; offset < source.opaqueOffsets.length; offset += 1) {
+            visit(source.opaqueOffsets[offset], source.opaqueValues[offset])
+          }
+          return
         }
-        return
+        for (let localOffset = 0; localOffset < source.values.length; localOffset += 1) {
+          if (sourceSelection.mask && sourceSelection.mask[localOffset] !== 1) continue
+          const value = source.values[localOffset]
+          if (!isTransparent(value)) visit(localOffset, value)
+        }
       }
-      for (let localOffset = 0; localOffset < source.values.length; localOffset += 1) {
-        if (sourceSelection.mask && sourceSelection.mask[localOffset] !== 1) continue
-        const value = source.values[localOffset]
-        if (!isTransparent(value)) visit(localOffset, value)
+      const sourceCanvasIndex = (localOffset: number): number | null => {
+        const x = sourceSelection.x + localOffset % sourceSelection.width
+        const y = sourceSelection.y + Math.floor(localOffset / sourceSelection.width)
+        return isInBounds(document.width, document.height, x, y) ? pixelIndex(document.width, x, y) : null
       }
-    }
-    const sourceCanvasIndex = (localOffset: number): number | null => {
-      const x = sourceSelection.x + localOffset % sourceSelection.width
-      const y = sourceSelection.y + Math.floor(localOffset / sourceSelection.width)
-      return isInBounds(document.width, document.height, x, y) ? pixelIndex(document.width, x, y) : null
-    }
-    const targetCanvasIndex = (localOffset: number): number | null => {
-      const point = wrapDocumentPointForTileRepeat({
-        x: target.x + localOffset % sourceSelection.width,
-        y: target.y + Math.floor(localOffset / sourceSelection.width)
-      }, document.width, document.height, tileRepeatMode)
-      return isInBounds(document.width, document.height, point.x, point.y)
-        ? pixelIndex(document.width, point.x, point.y)
-        : null
-    }
+      const targetCanvasIndex = (localOffset: number): number | null => {
+        const point = wrapDocumentPointForTileRepeat({
+          x: target.x + localOffset % sourceSelection.width,
+          y: target.y + Math.floor(localOffset / sourceSelection.width)
+        }, document.width, document.height, tileRepeatMode)
+        return isInBounds(document.width, document.height, point.x, point.y)
+          ? pixelIndex(document.width, point.x, point.y)
+          : null
+      }
 
-    forEachOpaqueSource((localOffset) => {
-      if (!copy && source.origin !== 'clipboard') {
+      forEachOpaqueSource((localOffset) => {
+        if (!copy && source.origin !== 'clipboard') {
+          const sourceIndex = sourceCanvasIndex(localOffset)
+          if (sourceIndex !== null) capture(sourceIndex)
+        }
+        const targetIndex = targetCanvasIndex(localOffset)
+        if (targetIndex !== null) capture(targetIndex)
+      })
+      if (!copy && source.origin !== 'clipboard') forEachOpaqueSource((localOffset) => {
         const sourceIndex = sourceCanvasIndex(localOffset)
-        if (sourceIndex !== null) capture(sourceIndex)
+        if (sourceIndex !== null) writeCanvasPacked(sourceIndex, 0)
+      })
+      forEachOpaqueSource((localOffset, value) => {
+        const targetIndex = targetCanvasIndex(localOffset)
+        if (targetIndex !== null) {
+          writeCanvasPacked(targetIndex, value, true)
+        }
+      })
+      return preview
+    }
+    // Floating pastes are copies. Walk the visible destination rectangle instead
+    // of every source pixel so a large pasted image stays responsive on a small
+    // canvas, while still retaining its off-canvas pixels for later movement.
+    if (copy && source.origin === 'clipboard') {
+      for (let y = visibleTop; y < visibleBottom; y += 1) {
+        const localY = y - target.y
+        for (let x = visibleLeft; x < visibleRight; x += 1) {
+          const localX = x - target.x
+          const sourceX = sourceSelection.x + localX
+          const sourceY = sourceSelection.y + localY
+          if (!selectionContains(sourceSelection, sourceX, sourceY)) continue
+          const value = source.values[localY * sourceSelection.width + localX]
+          const transparent = layer.format === 'rgba'
+            ? (value >>> 24) === 0
+            : value === 0 || getPaletteEntry(document, value).color.a === 0
+          if (transparent) continue
+          const index = pixelIndex(document.width, x, y)
+          capture(index)
+          writeCanvasPacked(index, value, true)
+        }
       }
-      const targetIndex = targetCanvasIndex(localOffset)
-      if (targetIndex !== null) capture(targetIndex)
-    })
-    if (!copy && source.origin !== 'clipboard') forEachOpaqueSource((localOffset) => {
-      const sourceIndex = sourceCanvasIndex(localOffset)
-      if (sourceIndex !== null) writeCanvasPacked(sourceIndex, 0)
-    })
-    forEachOpaqueSource((localOffset, value) => {
-      const targetIndex = targetCanvasIndex(localOffset)
-      if (targetIndex !== null) {
-        writeCanvasPacked(targetIndex, value, true)
-      }
-    })
-    return finishPreview()
-  }
-  // Floating pastes are copies. Walk the visible destination rectangle instead
-  // of every source pixel so a large pasted image stays responsive on a small
-  // canvas, while still retaining its off-canvas pixels for later movement.
-  if (copy && source.origin === 'clipboard') {
-    for (let y = visibleTop; y < visibleBottom; y += 1) {
-      const localY = y - target.y
-      for (let x = visibleLeft; x < visibleRight; x += 1) {
-        const localX = x - target.x
+      return preview
+    }
+    // Clipboard sources intentionally omit index arrays for large off-canvas
+    // pastes. Their previous preview has already been reverted before this
+    // path runs, so the stable document contains no source pixels to clear.
+    // Only capture and redraw the destination; clearing sourceSelection here
+    // writes transparent pixels into the next preview baseline.
+    if (source.origin === 'clipboard') {
+      const isTransparent = (value: number): boolean => layer.format === 'rgba'
+        ? (value >>> 24) === 0
+        : value === 0 || getPaletteEntry(document, value).color.a === 0
+      for (let localY = 0; localY < sourceSelection.height; localY += 1) for (let localX = 0; localX < sourceSelection.width; localX += 1) {
+        const sourceOffset = localY * sourceSelection.width + localX
         const sourceX = sourceSelection.x + localX
         const sourceY = sourceSelection.y + localY
-        if (!selectionContains(sourceSelection, sourceX, sourceY)) continue
-        const value = source.values[localY * sourceSelection.width + localX]
-        const transparent = layer.format === 'rgba'
-          ? (value >>> 24) === 0
-          : value === 0 || getPaletteEntry(document, value).color.a === 0
-        if (transparent) continue
-        const index = pixelIndex(document.width, x, y)
-        capture(index)
-        writeCanvasPacked(index, value, true)
+        if (!selectionContains(sourceSelection, sourceX, sourceY) || isTransparent(source.values[sourceOffset])) continue
+        const targetX = target.x + localX
+        const targetY = target.y + localY
+        if (isInBounds(document.width, document.height, targetX, targetY)) capture(pixelIndex(document.width, targetX, targetY))
+      }
+      for (let localY = 0; localY < sourceSelection.height; localY += 1) for (let localX = 0; localX < sourceSelection.width; localX += 1) {
+        const sourceOffset = localY * sourceSelection.width + localX
+        const sourceX = sourceSelection.x + localX
+        const sourceY = sourceSelection.y + localY
+        if (!selectionContains(sourceSelection, sourceX, sourceY) || isTransparent(source.values[sourceOffset])) continue
+        const targetX = target.x + localX
+        const targetY = target.y + localY
+        if (isInBounds(document.width, document.height, targetX, targetY)) writeCanvasPacked(pixelIndex(document.width, targetX, targetY), source.values[sourceOffset], true)
+      }
+      return preview
+    }
+    for (let offset = 0; offset < source.opaqueIndices.length; offset += 1) {
+      const sourceIndex = source.opaqueIndices[offset]
+      if (!copy) capture(sourceIndex)
+      const localOffset = source.opaqueOffsets[offset]
+      const x = target.x + localOffset % sourceSelection.width
+      const y = target.y + Math.floor(localOffset / sourceSelection.width)
+      if (isInBounds(document.width, document.height, x, y)) capture(pixelIndex(document.width, x, y))
+    }
+    if (!copy) {
+      for (let offset = 0; offset < source.opaqueIndices.length; offset += 1) writeCanvasPacked(source.opaqueIndices[offset], 0)
+    }
+    for (let offset = 0; offset < source.opaqueIndices.length; offset += 1) {
+      const localOffset = source.opaqueOffsets[offset]
+      const x = target.x + localOffset % sourceSelection.width
+      const y = target.y + Math.floor(localOffset / sourceSelection.width)
+      if (isInBounds(document.width, document.height, x, y)) {
+        const targetIndex = pixelIndex(document.width, x, y)
+        writeCanvasPacked(targetIndex, source.opaqueValues[offset], true)
       }
     }
-    return finishPreview()
-  }
-  // Clipboard sources intentionally omit index arrays for large off-canvas
-  // pastes. Their previous preview has already been reverted before this
-  // path runs, so the stable document contains no source pixels to clear.
-  // Only capture and redraw the destination; clearing sourceSelection here
-  // writes transparent pixels into the next preview baseline.
-  if (source.origin === 'clipboard') {
-    const isTransparent = (value: number): boolean => layer.format === 'rgba'
-      ? (value >>> 24) === 0
-      : value === 0 || getPaletteEntry(document, value).color.a === 0
-    for (let localY = 0; localY < sourceSelection.height; localY += 1) for (let localX = 0; localX < sourceSelection.width; localX += 1) {
-      const sourceOffset = localY * sourceSelection.width + localX
-      const sourceX = sourceSelection.x + localX
-      const sourceY = sourceSelection.y + localY
-      if (!selectionContains(sourceSelection, sourceX, sourceY) || isTransparent(source.values[sourceOffset])) continue
-      const targetX = target.x + localX
-      const targetY = target.y + localY
-      if (isInBounds(document.width, document.height, targetX, targetY)) capture(pixelIndex(document.width, targetX, targetY))
-    }
-    for (let localY = 0; localY < sourceSelection.height; localY += 1) for (let localX = 0; localX < sourceSelection.width; localX += 1) {
-      const sourceOffset = localY * sourceSelection.width + localX
-      const sourceX = sourceSelection.x + localX
-      const sourceY = sourceSelection.y + localY
-      if (!selectionContains(sourceSelection, sourceX, sourceY) || isTransparent(source.values[sourceOffset])) continue
-      const targetX = target.x + localX
-      const targetY = target.y + localY
-      if (isInBounds(document.width, document.height, targetX, targetY)) writeCanvasPacked(pixelIndex(document.width, targetX, targetY), source.values[sourceOffset], true)
-    }
-    return finishPreview()
-  }
-  for (let offset = 0; offset < source.opaqueIndices.length; offset += 1) {
-    const sourceIndex = source.opaqueIndices[offset]
-    if (!copy) capture(sourceIndex)
-    const localOffset = source.opaqueOffsets[offset]
-    const x = target.x + localOffset % sourceSelection.width
-    const y = target.y + Math.floor(localOffset / sourceSelection.width)
-    if (isInBounds(document.width, document.height, x, y)) capture(pixelIndex(document.width, x, y))
-  }
-  if (!copy) {
-    for (let offset = 0; offset < source.opaqueIndices.length; offset += 1) writeCanvasPacked(source.opaqueIndices[offset], 0)
-  }
-  for (let offset = 0; offset < source.opaqueIndices.length; offset += 1) {
-    const localOffset = source.opaqueOffsets[offset]
-    const x = target.x + localOffset % sourceSelection.width
-    const y = target.y + Math.floor(localOffset / sourceSelection.width)
-    if (isInBounds(document.width, document.height, x, y)) {
-      const targetIndex = pixelIndex(document.width, x, y)
-      writeCanvasPacked(targetIndex, source.opaqueValues[offset], true)
-    }
-  }
-  return finishPreview()
+    return preview
+  })
 }
 
 export function selectionTranslationPreviewEdit(document: SpriteDocument, preview: SelectionTranslationPreview): PixelEdit | null {

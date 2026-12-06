@@ -1,4 +1,5 @@
-import { cacheRasterContentBounds, cachedRasterContentBounds, getActiveLayer, findLayerMask, isLayerMask, getLayerStorageOrigin, markLayerContentChanged, setLayerStorageOrigin } from '@/core/document-model'
+import { cacheRasterContentBounds, cachedRasterContentBounds, getActiveLayer, findLayerMask, isLayerMask, getLayerStorageOrigin, setLayerStorageOrigin } from '@/core/document-model'
+import { replaceRasterPixels, withPackedRasterEdit } from '@/core/raster-packed-edit'
 import { animationCelAt, ensureAnimationDocument } from '@/core/animation'
 import type { LayerMergeSuccess } from '@/core/layer-merge'
 import type { AdjustmentSnapshot, DocumentSession } from './workspace-types'
@@ -61,9 +62,8 @@ const bindAdjustmentSnapshotPixels = (
     layer.height = layerSnapshot.height
     layer.offsetX = layerSnapshot.offsetX
     layer.offsetY = layerSnapshot.offsetY
-    layer.pixels = pixels
+    replaceRasterPixels(layer, pixels)
     setLayerStorageOrigin(layer, { x: layerSnapshot.storageOriginX, y: layerSnapshot.storageOriginY })
-    if (cel?.surface) cel.surface.pixels = layer.pixels
   }
 }
 
@@ -162,26 +162,22 @@ export function restoreAdjustmentSnapshotRegions(
     const { layer, layerSnapshot } = target
     const cachedBounds = cachedRasterContentBounds(layer, session.document.palette)
     const layerBounds = { x: layer.offsetX, y: layer.offsetY, width: layer.width, height: layer.height }
-    const components = layer.pixels instanceof Uint8ClampedArray ? 4 : 1
-    let restoredRect: SelectionRect | null = null
-    for (const region of regions) {
-      const rect = intersectAdjustmentRestoreRect(region, layerBounds)
-      if (!rect) continue
-      const localX = rect.x - layer.offsetX
-      const localY = rect.y - layer.offsetY
-      for (let row = 0; row < rect.height; row += 1) {
-        const offset = ((localY + row) * layer.width + localX) * components
-        const length = rect.width * components
-        if (layer.pixels instanceof Uint8ClampedArray && layerSnapshot.pixels instanceof Uint8ClampedArray) {
-          layer.pixels.set(layerSnapshot.pixels.subarray(offset, offset + length), offset)
-        } else if (layer.pixels instanceof Uint32Array && layerSnapshot.pixels instanceof Uint32Array) {
-          layer.pixels.set(layerSnapshot.pixels.subarray(offset, offset + length), offset)
+    const restoredRect = withPackedRasterEdit(layer, edit => {
+      let bounds: SelectionRect | null = null
+      for (const region of regions) {
+        const rect = intersectAdjustmentRestoreRect(region, layerBounds)
+        if (!rect) continue
+        const localX = rect.x - layer.offsetX
+        const localY = rect.y - layer.offsetY
+        for (let row = 0; row < rect.height; row++) {
+          const start = (localY + row) * layer.width + localX
+          edit.copyRow(start, layerSnapshot.pixels, start, rect.width)
         }
+        bounds = bounds ? mergeAdjustmentRestoreRects(bounds, rect) : rect
       }
-      restoredRect = restoredRect ? mergeAdjustmentRestoreRects(restoredRect, rect) : rect
-    }
+      return bounds
+    })
     if (!restoredRect) continue
-    markLayerContentChanged(layer)
     if (cachedBounds !== undefined) cacheRasterContentBounds(layer, snapshot.palette, cachedBounds)
     restored.push({ layerId: layer.id, rect: restoredRect })
   }

@@ -1,11 +1,12 @@
 import type { SpriteDocument } from '@shared/types-document'
 import type { RasterLayer } from '@shared/types-layer'
 import type { PixelEdit, PixelEditPoints } from './history'
-import { invalidateRasterContentBounds, markLayerContentChanged, normalizeLayerPackedValue, writeLayerPacked } from './document-model'
+import { invalidateRasterContentBounds, normalizeLayerPackedValue } from './document-model'
+import type { PackedRasterEdit } from './raster-packed-edit'
 
 /** Flood-fill visits each destination once. Store those unique writes directly
  * in the existing point-history format instead of building two numeric Maps. */
-export const createFillPixelRecorder = (document: SpriteDocument, layer: RasterLayer, edit: PixelEdit, maxPoints: number) => {
+export const createFillPixelRecorder = (document: SpriteDocument, layer: RasterLayer, edit: PixelEdit, maxPoints: number, raster: PackedRasterEdit) => {
   let points: PixelEditPoints | undefined
   return (index: number, current: number, value: number): void => {
     const next = normalizeLayerPackedValue(document, layer, value)
@@ -21,7 +22,6 @@ export const createFillPixelRecorder = (document: SpriteDocument, layer: RasterL
       points = expanded
       edit.points = points
     }
-    if (!edit.dirtyRect) markLayerContentChanged(layer)
     invalidateRasterContentBounds(layer)
     const offset = points.count++
     points.indices[offset] = index; points.before[offset] = current; points.after[offset] = next
@@ -33,6 +33,6 @@ export const createFillPixelRecorder = (document: SpriteDocument, layer: RasterL
       const right = Math.max(dirty.x + dirty.width, x + 1), bottom = Math.max(dirty.y + dirty.height, y + 1)
       dirty.x = left; dirty.y = top; dirty.width = right - left; dirty.height = bottom - top
     }
-    writeLayerPacked(document, layer, index, next)
+    raster.write(index, next)
   }
 }

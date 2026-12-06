@@ -94,6 +94,7 @@ export function renderCanvasShapePreview({
   session,
   paintSelectionForDrag,
   drawShapeContourPreview,
+  drawOpaqueShapeRows,
   document,
   shapeCornerRadius,
   balancedShiftLineEnabled,
@@ -106,6 +107,7 @@ export function renderCanvasShapePreview({
   session: DocumentSession
   paintSelectionForDrag: (drag: import('@/core/canvas-input').CanvasDragState) => import('@shared/types-selection').SelectionMask | null
   drawShapeContourPreview: (points: Iterable<Point>, color: RgbaColor, selection: SelectionMask | null) => void
+  drawOpaqueShapeRows?: ReturnType<typeof import('./canvas-render-preview-pixels').createCanvasPreviewPixels>['drawOpaqueShapeRows']
   document: import('@shared/types-document').SpriteDocument
   shapeCornerRadius: number
   balancedShiftLineEnabled: boolean
@@ -127,11 +129,13 @@ export function renderCanvasShapePreview({
     const shape = drag.previewTarget ?? shapeBounds(drag.start, drag.last, drag.constrain, session.shapeRatio)
     const angle = drag.previewAngle ?? 0
     const selection = paintSelectionForDrag(drag)
+    if (drawOpaqueShapeRows?.(shape, angle, shapeCornerRadius, drag.color ?? session.primaryColor, selection)) return 'shape-bands'
     drawShapeContourPreview(
       unboundedShapePreview(shape, session.shapeKind, angle, shapeCornerRadius, session.brushSize),
       drag.color ?? session.primaryColor,
       selection
     )
+    return 'shape-pixels'
   }
   if (canRenderToolPreview && drag && (drag.kind === 'freeform-shape' || drag.kind === 'polygon-shape')) {
     const color = drag.color ?? session.primaryColor

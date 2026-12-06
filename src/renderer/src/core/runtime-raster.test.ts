@@ -3,6 +3,8 @@ import type { AnimationCelSurface } from '@shared/types-animation'
 import type { RgbaLayer } from '@shared/types-layer'
 import type { RuntimeRasterTiles } from '@shared/types-raster'
 import { compositeRegion, createDocument, markLayerContentChanged } from './document'
+import { initializeBlankTiledSurface, publishedRaster } from './raster-storage/surface'
+import { withPackedRasterPointEdit } from './raster-packed-edit'
 import {
   assignRasterStorage,
   cachedRuntimeRasterVisibleBounds,
@@ -41,6 +43,19 @@ const rgbaLayer = (): RgbaLayer => ({
 })
 
 describe('runtime sparse raster', () => {
+  it('measures shared and forked tiles without escaping any writable pixels', () => {
+    const doc = createDocument('memory', 65, 1, 'rgba'), source = doc.layers[0], cel = doc.animation!.cels[0].surface!
+    initializeBlankTiledSurface(source)
+    assignRasterStorage(cel, source)
+    withPackedRasterPointEdit(source, r => { r.write(0, 1); r.write(64, 2) })
+    const other = { ...rgbaLayer(), width: 65, height: 1 }
+    assignRasterStorage(other, source, true); doc.layers.push(other)
+    withPackedRasterPointEdit(other, r => r.write(64, 3))
+    expect(runtimeRasterResidentBytes(doc)).toBe(64 * 4 + 2 * 4)
+    expect(publishedRaster(source)?.read(64, 0)).toBe(2)
+    expect(publishedRaster(cel)).toBe(publishedRaster(source))
+    expect(publishedRaster(other)?.read(64, 0)).toBe(3)
+  })
   it('reads present and absent tiles without materializing the full surface', () => {
     const layer = rgbaLayer()
     installRuntimeRaster(layer, rgbaRuntime())

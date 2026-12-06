@@ -61,6 +61,7 @@ interface Ports {
   interfaceScale: import('@/core/file-preferences').UiScale
   brushPreviewOverlaySupported: (currentSession: DocumentSession) => boolean
   scheduleBrushPreviewOverlay: () => void
+  scheduleHoverStatus: () => void
   scheduleDraw: () => void
   moveQuickSampling: ReturnType<typeof createCanvasQuickSamplingMove>
   selectionInput: ReturnType<typeof createSelectionCanvasInput>
@@ -262,6 +263,7 @@ export function createCanvasPointerMove(ports: Ports) {
       const previewPoint = localContinuousPointAt(event.clientX, event.clientY)
       if (!previewPoint) return
       inputRef.current.updatePointer({ point: previewPoint, clientX: event.clientX, clientY: event.clientY, ctrlKey: event.ctrlKey, altKey: event.altKey })
+      if (!inputRef.current.drag) ports.scheduleHoverStatus()
       if (brushPreviewOverlaySupported(session)) scheduleBrushPreviewOverlay()
       else if (session.tool === 'pencil' || session.tool === 'eraser' || session.tool === 'line') scheduleDraw()
       return
@@ -269,7 +271,14 @@ export function createCanvasPointerMove(ports: Ports) {
     const drag = inputRef.current.drag
     if (moveQuickSampling({ drag, session, event })) return
     if (!drag) {
-      if (brushPreviewOverlaySupported(session)) scheduleBrushPreviewOverlay()
+      if (brushPreviewOverlaySupported(session)) {
+        ports.scheduleHoverStatus()
+        scheduleBrushPreviewOverlay()
+      } else if (event.buttons === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey &&
+        !inputRef.current.spaceHeld && !inputRef.current.sampling && !session.animationPlaying && !freeTransformActive &&
+        !session.selection && !session.pendingPaste && !session.canvasResizePreview &&
+        (session.tool === 'hand' || session.tool === 'zoom' || session.tool === 'rotate' || session.tool === 'text' ||
+          (session.tool === 'move' && session.moveKind === 'move'))) ports.scheduleHoverStatus()
       else scheduleDraw()
       return
     }

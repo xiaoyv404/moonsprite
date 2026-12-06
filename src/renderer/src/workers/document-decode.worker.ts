@@ -5,6 +5,7 @@ import { setRuntimeAppLocale, type AppLocale } from '@/core/localization'
 import { decodeProject, type ProjectDecodeReport } from '@/core/project-format'
 import { compositeDocument } from '@/core/document-composite'
 import { canPrepareInitialDocumentComposite } from '@/core/initial-document-composite'
+import { packDecodedPublications, type DecodedPublications } from '@/core/raster-storage/decoded'
 import { prepareDecodedRasterBounds, type DecodedRasterBounds } from '@/core/document-decode-metadata'
 import { prepareRuntimeRasterDocumentForTransfer, prepareRuntimeRasterMetadata, rehydrateRuntimeRasterDocument } from '@/core/runtime-raster'
 
@@ -18,6 +19,7 @@ export interface DecodeWorkerRequest {
 }
 
 export interface DecodeWorkerResponse {
+  publications?: DecodedPublications
   id: number
   document?: SpriteDocument
   initialComposite?: Uint8ClampedArray
@@ -125,7 +127,9 @@ export const processDocumentDecodeRequest = (
 
     if (reportProgress) postMessage({ id, progress: compositeSnapshot ? 0.9 : 1 }, [])
     const response = { id, document, rasterBounds, ...(droppedTimelapseFrames.length > 0 ? { droppedTimelapseFrames } : {}), ...(compositeSnapshot ? { initialCompositePending: true } : {}) }
-    postMessage(response, collectTransferables(response))
+    const message = project && import.meta.env.VITE_MOONSPRITE_TILED_RASTER === '1'
+      ? { ...response, publications: packDecodedPublications(document) } : response
+    postMessage(message, collectTransferables(message))
     if (!compositeSnapshot) return
     const snapshot = compositeSnapshot
 

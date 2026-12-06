@@ -1,8 +1,10 @@
 import type { RasterLayer } from '@shared/types-layer'
 import type { SelectionRect } from '@shared/types-selection'
 import type { SpriteDocument } from '@shared/types-document'
+import { withRasterHistoryEdit, type PackedRasterEdit } from './raster-packed-edit'
+import { readSurfacePackedRegion } from './runtime-raster'
 import { animationLayerAtFrame, setAnimationLayerOffsetsAtFrame } from './animation'
-import { getLayer, getLayerMaskOwner, getLayerStorageOrigin, invalidateRasterContentBounds, isLayerMask, layerIndexAtStoragePoint, markLayerContentChanged, normalizeLayerPackedValue, readLayerPacked, writeLayerPacked, writeLayerPackedRun } from './document-model'
+import { getLayer, getLayerMaskOwner, getLayerStorageOrigin, invalidateRasterContentBounds, isLayerMask, layerIndexAtStoragePoint, markLayerContentChanged, normalizeLayerPackedValue, readLayerPacked, writeLayerPacked } from './document-model'
 
 const normalizeHistoryEntryLimit = (value: number): number =>
   value === Infinity ? Infinity : Number.isFinite(value) ? Math.max(1, Math.min(10000, Math.round(value))) : 1000
@@ -402,20 +404,8 @@ const copyLayerRegion = (layer: RasterLayer, x: number, y: number, width: number
   const localX = x - origin.x
   const localY = y - origin.y
   if (localX < 0 || localY < 0 || localX + width > layer.width || localY + height > layer.height) return null
-  if (layer.format === 'indexed') {
-    const pixels = new Uint32Array(width * height)
-    for (let row = 0; row < height; row += 1) {
-      const source = (localY + row) * layer.width + localX
-      pixels.set(layer.pixels.subarray(source, source + width), row * width)
-    }
-    return pixels
-  }
-  const pixels = new Uint8ClampedArray(width * height * 4)
-  for (let row = 0; row < height; row += 1) {
-    const source = ((localY + row) * layer.width + localX) * 4
-    pixels.set(layer.pixels.subarray(source, source + width * 4), row * width * 4)
-  }
-  return pixels
+  const words = readSurfacePackedRegion(layer, localX, localY, width, height)
+  return layer.format === 'indexed' ? words : new Uint8ClampedArray(words.buffer)
 }
 
 const regionPatchFromPoints = (layer: RasterLayer, xs: Int32Array, ys: Int32Array, before: Uint32Array, after: Uint32Array): CommittedPixelRegionPatch | null => {
@@ -460,7 +450,7 @@ const regionPatchFromDenseEdit = (layer: RasterLayer, dense: PixelEditDenseRegio
   return { format: layer.format, x: dense.x, y: dense.y, width: dense.width, height: dense.height, before, after }
 }
 
-const applyRegionPatch = (layer: RasterLayer, patch: CommittedPixelRegionPatch, pixels: RegionPatchPixels): void => {
+const applyRegionPatch = (layer: RasterLayer, raster: Pick<PackedRasterEdit, 'copyRow'>, patch: CommittedPixelRegionPatch, pixels: RegionPatchPixels): void => {
   if (layer.format !== patch.format) return
   const origin = getLayerStorageOrigin(layer)
   const localX = patch.x - origin.x
@@ -472,22 +462,8 @@ const applyRegionPatch = (layer: RasterLayer, patch: CommittedPixelRegionPatch, 
   const width = Math.min(patch.width - sourceX, layer.width - targetX)
   const height = Math.min(patch.height - sourceY, layer.height - targetY)
   if (width <= 0 || height <= 0) return
-  if (patch.format === 'indexed') {
-    const sourcePixels = pixels as Uint32Array
-    const targetPixels = layer.pixels as Uint32Array
-    for (let row = 0; row < height; row += 1) {
-      const source = (sourceY + row) * patch.width + sourceX
-      const target = (targetY + row) * layer.width + targetX
-      targetPixels.set(sourcePixels.subarray(source, source + width), target)
-    }
-    return
-  }
-  const sourcePixels = pixels as Uint8ClampedArray
-  const targetPixels = layer.pixels as Uint8ClampedArray
   for (let row = 0; row < height; row += 1) {
-    const source = ((sourceY + row) * patch.width + sourceX) * 4
-    const target = ((targetY + row) * layer.width + targetX) * 4
-    targetPixels.set(sourcePixels.subarray(source, source + width * 4), target)
+    raster.copyRow((targetY + row) * layer.width + targetX, pixels, (sourceY + row) * patch.width + sourceX, width)
   }
 }
 
@@ -540,11 +516,11 @@ export function preparePixelEdit(document: SpriteDocument, edit: PixelEdit): voi
 }
 
 /** Records a pixel when the caller already has its current packed value. */
-export function recordPixelKnownCurrent(document: SpriteDocument, layer: RasterLayer, edit: PixelEdit, index: number, current: number, next: number): boolean {
+export function recordPixelKnownCurrent(document: SpriteDocument, layer: RasterLayer, edit: PixelEdit, index: number, current: number, next: number, raster?: PackedRasterEdit): boolean {
   preparePixelEdit(document, edit)
   next = normalizeLayerPackedValue(document, layer, next)
   if (current === next) return false
-  if (!edit.dirtyRect) markLayerContentChanged(layer)
+  if (!raster && !edit.dirtyRect) markLayerContentChanged(layer)
   // Bounds can also have been cached by a preview between writes in one edit.
   // Never publish the previous bounds under the new pixel content revision.
   invalidateRasterContentBounds(layer)
@@ -564,7 +540,8 @@ export function recordPixelKnownCurrent(document: SpriteDocument, layer: RasterL
     dirty.width = right - left
     dirty.height = bottom - top
   }
-  writeLayerPacked(document, layer, index, next)
+  if (raster) raster.write(index, next)
+  else writeLayerPacked(document, layer, index, next)
   return true
 }
 
@@ -650,42 +627,29 @@ export function commitPixelEdit(document: SpriteDocument, edit: PixelEdit, label
   if (denseRegion?.count) regionPatches.unshift(regionPatchFromDenseEdit(layer, denseRegion))
   const layerOffset = edit.layerOffset
   if (xs.length === 0 && runCount === 0 && regionPatches.length === 0 && !layerOffset) return null
-  const apply = (values: Uint32Array): void => {
+  const replay = (side: 'before' | 'after'): void => {
+    if (!runCount && !regionPatches.length && !xs.length) return
     const layer = layerForFrame()
-    if (xs.length > 0) markLayerContentChanged(layer)
     const origin = getLayerStorageOrigin(layer)
-    const mask = isLayerMask(layer)
-    for (let offset = 0; offset < xs.length; offset += 1) {
-      const localX = xs[offset] - origin.x
-      const localY = ys[offset] - origin.y
-      if (localX < 0 || localY < 0 || localX >= layer.width || localY >= layer.height) continue
-      const index = localY * layer.width + localX
-      const value = values[offset]
-      if (mask || layer.format === 'indexed' || document.colorMode === 'grayscale') writeLayerPacked(document, layer, index, value)
-      else {
-        const pixelOffset = index * 4
-        layer.pixels[pixelOffset] = value & 0xff
-        layer.pixels[pixelOffset + 1] = (value >>> 8) & 0xff
-        layer.pixels[pixelOffset + 2] = (value >>> 16) & 0xff
-        layer.pixels[pixelOffset + 3] = (value >>> 24) & 0xff
+    const undo = side === 'before', runs = undo ? runBefore : runAfter, points = undo ? before : after
+    const normalizePoint = isLayerMask(layer) || layer.format === 'indexed' || document.colorMode === 'grayscale'
+    const replayPoints = (raster: Pick<PackedRasterEdit, 'write'>) => {
+      for (let i = 0; i < xs.length; i++) {
+        const index = layerIndexAtStoragePoint(layer, xs[i], ys[i])
+        if (index !== null) raster.write(index, normalizePoint ? normalizeLayerPackedValue(document, layer, points[i]) : points[i])
       }
     }
-  }
-  const applyRuns = (values: Uint32Array, reverse = false): void => {
-    const layer = layerForFrame()
-    if (runCount > 0) markLayerContentChanged(layer)
-    for (let step = 0; step < runCount; step += 1) {
-      const offset = reverse ? runCount - 1 - step : step
-      const start = layerIndexAtStoragePoint(layer, runXs[offset], runYs[offset])
-      if (start === null) continue
-      writeLayerPackedRun(document, layer, start, runLengths[offset], values[offset])
-    }
-  }
-  const applyRegionPatches = (side: 'before' | 'after'): void => {
-    if (regionPatches.length === 0) return
-    const layer = layerForFrame()
-    markLayerContentChanged(layer)
-    for (const patch of regionPatches) applyRegionPatch(layer, patch, patch[side])
+    withRasterHistoryEdit(layer, raster => {
+      for (let step = 0; step < runCount; step++) {
+        const i = undo ? runCount - 1 - step : step
+        const x = runXs[i] - origin.x, y = runYs[i] - origin.y
+        if (y < 0 || y >= layer.height) continue
+        const left = Math.max(0, x), right = Math.min(layer.width, x + runLengths[i])
+        if (left < right) raster.fillRow(y * layer.width + left, right - left, normalizeLayerPackedValue(document, layer, runs[i]))
+      }
+      for (const patch of regionPatches) applyRegionPatch(layer, raster, patch, patch[side])
+      replayPoints(raster)
+    })
   }
   const regionPatchBytes = regionPatches.reduce((sum, patch) => sum + patch.before.byteLength + patch.after.byteLength, 0)
   const applyLayerOffset = (x: number, y: number): void => {
@@ -699,8 +663,8 @@ export function commitPixelEdit(document: SpriteDocument, edit: PixelEdit, label
   const entry: HistoryEntry = {
     label,
     bytes: xs.byteLength + ys.byteLength + before.byteLength + after.byteLength + runXs.byteLength + runYs.byteLength + runLengths.byteLength + runBefore.byteLength + runAfter.byteLength + regionPatchBytes + (layerOffset ? 32 : 0),
-    undo: () => { applyRuns(runBefore, true); applyRegionPatches('before'); apply(before); if (layerOffset) applyLayerOffset(layerOffset.beforeX, layerOffset.beforeY) },
-    redo: () => { applyRuns(runAfter); applyRegionPatches('after'); apply(after); if (layerOffset) applyLayerOffset(layerOffset.afterX, layerOffset.afterY) },
+    undo: () => { replay('before'); if (layerOffset) applyLayerOffset(layerOffset.beforeX, layerOffset.beforeY) },
+    redo: () => { replay('after'); if (layerOffset) applyLayerOffset(layerOffset.afterX, layerOffset.afterY) },
     invalidation: linkedLayerIds.length > 1
       ? { kind: 'full' }
       : edit.dirtyRect ? { kind: 'region', frameId, rect: { ...edit.dirtyRect } } : undefined,
@@ -726,21 +690,19 @@ export function revertPixelEdit(document: SpriteDocument, edit: PixelEdit | null
   const layer = !maskTarget && edit.frameId && document.animation?.activeFrameId !== edit.frameId
     ? animationLayerAtFrame(document, edit.layerId, edit.frameId) ?? getLayer(document, edit.layerId)
     : getLayer(document, edit.layerId)
-  if (edit.before.size > 0 || edit.points?.count || edit.runs?.length || edit.denseRegion?.count) markLayerContentChanged(layer)
-  for (let offset = (edit.runs?.length ?? 0) - 1; offset >= 0; offset -= 1) {
-    const run = edit.runs![offset]
-    writeLayerPackedRun(document, layer, run.index, run.length, run.before)
-  }
-  const denseRegion = edit.denseRegion
-  if (denseRegion?.count) for (let offset = 0; offset < denseRegion.changed.length; offset += 1) {
-    if (denseRegion.changed[offset] === 0) continue
-    const x = denseRegion.x + offset % denseRegion.width
-    const y = denseRegion.y + Math.floor(offset / denseRegion.width)
-    const index = layerIndexAtStoragePoint(layer, x, y)
-    if (index !== null) writeLayerPacked(document, layer, index, denseRegion.before[offset])
-  }
-  if (edit.points) for (let offset = 0; offset < edit.points.count; offset += 1) {
-    writeLayerPacked(document, layer, edit.points.indices[offset], edit.points.before[offset])
-  }
-  for (const [index, value] of edit.before) writeLayerPacked(document, layer, index, value)
+  withRasterHistoryEdit(layer, raster => {
+    const normalize = (value: number) => normalizeLayerPackedValue(document, layer, value)
+    for (let offset = (edit.runs?.length ?? 0) - 1; offset >= 0; offset--) {
+      const run = edit.runs![offset]
+      raster.fillRow(run.index, run.length, normalize(run.before))
+    }
+    const region = edit.denseRegion
+    if (region?.count) for (let offset = 0; offset < region.changed.length; offset++) {
+      if (!region.changed[offset]) continue
+      const index = layerIndexAtStoragePoint(layer, region.x + offset % region.width, region.y + Math.floor(offset / region.width))
+      if (index !== null) raster.write(index, normalize(region.before[offset]))
+    }
+    if (edit.points) for (let i = 0; i < edit.points.count; i++) raster.write(edit.points.indices[i], normalize(edit.points.before[i]))
+    for (const [index, value] of edit.before) raster.write(index, normalize(value))
+  })
 }

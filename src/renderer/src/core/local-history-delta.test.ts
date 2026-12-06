@@ -1,12 +1,15 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createDocument, createLayer, getLayerStorageOrigin, setLayerStorageOrigin } from './document'
 import { cloneHistoryDocument, createLocalHistoryDelta, historyDocumentBytes, historyDocumentTransferView, hydrateLocalHistoryDelta } from './local-history-delta'
 import { assignRasterStorage, installRuntimeRaster, rasterStorageIdentity, readSurfacePackedLocal, rehydrateRuntimeRasterDocument, surfacePixelsMaterialized } from './runtime-raster'
 import { HistoryStack } from './history'
+import { publishedRaster } from './raster-storage/surface'
 
 it.each(['rgba', 'indexed'] as const)('restores %s pixels in place without replacing other layers or shared cel storage', mode => {
   const before = createDocument('delta', 2000, 2000, mode)
   before.layers.push(createLayer('untouched', 2, 2, mode))
+  // This legacy compiler compares snapshots of escaped, shared dense views.
+  for (const layer of before.layers) void layer.pixels
   const after = cloneHistoryDocument(before)
   after.layers[0].pixels[4001] = 123
   const target = cloneHistoryDocument(after)
@@ -38,8 +41,33 @@ it('does not apply local-history patches through prototype keys', () => {
   expect(({} as Record<string, unknown>).polluted).toBeUndefined()
 })
 
+it.each(['rgba', 'indexed'] as const)('replays overlapping sub-pixel journal bytes relative to a %s subview', mode => {
+  const target = createDocument('subview', 2, 2, mode), layer = target.layers[0]
+  const storage = new Uint8Array(32).fill(7)
+  const offset = layer.format === 'rgba' ? 3 : 4
+  if (layer.format === 'rgba') layer.pixels = new Uint8ClampedArray(storage.buffer, offset, 16)
+  else layer.pixels = new Uint32Array(storage.buffer, offset, 4)
+  const source = target.animation!.cels[0]
+  assignRasterStorage(source.surface!, layer)
+  target.animation!.cels.push({ ...source, id: 'alias', linkedCelId: source.id, surface: undefined })
+  const path = ['animation', 'cels', '1', 'surface', 'pixels']
+  const entry = hydrateLocalHistoryDelta(target, {
+    patches: [
+      { path, offset: 3, before: Uint8Array.of(7,7,7), after: Uint8Array.of(10,11,12) },
+      { path, offset: 4, before: Uint8Array.of(11,12), after: Uint8Array.of(21,22) }
+    ], origins: { before: [{ x: -1, y: 2 }], after: [{ x: 1, y: 2 }] }, label: 'partial bytes', bytes: 10,
+    affectedLayerIds: [layer.id], invalidation: { kind: 'full' }, requiresAnimationSelectionNormalization: false
+  })
+  const expected = storage.slice(); expected.set([10,21,22], offset + 3)
+  entry.redo(); expect(storage).toEqual(expected)
+  entry.undo(); expect(storage).toEqual(new Uint8Array(32).fill(7))
+  expect(getLayerStorageOrigin(layer)).toEqual({ x: -1, y: 2 })
+  expect(layer.pixels).toBe(source.surface!.pixels)
+})
+
 it('keeps storage origins and computes canvas invalidation without counting the origin twice', () => {
   const before = createDocument('offset', 8, 8, 'rgba')
+  void before.layers[0].pixels
   before.layers[0].offsetX = 12; before.layers[0].offsetY = -3
   setLayerStorageOrigin(before.layers[0], { x: 12, y: -3 })
   const after = cloneHistoryDocument(before)
@@ -70,6 +98,7 @@ it('hydrates undo and redo positions without replay and accounts for shared snap
   history.redo(); expect(applies).toBe(1)
   expect(history.latestUndoEntry?.label).toBe('2')
   const document = createDocument('memory', 100, 100, 'rgba')
+  void document.layers[0].pixels // 40,000 bytes of materialized, aliased storage
   expect(historyDocumentBytes(document)).toBeGreaterThanOrEqual(40000)
   expect(historyDocumentBytes(document)).toBeLessThan(80000)
 })
@@ -94,7 +123,9 @@ it('restores expanded pixel storage while retaining shared cel aliases and unaff
 })
 
 it('measures navigation separately from the one-time delta compilation on a 4000px canvas', () => {
-  const before = createDocument('4k audit', 4000, 4000, 'rgba'), after = cloneHistoryDocument(before)
+  const before = createDocument('4k audit', 4000, 4000, 'rgba')
+  void before.layers[0].pixels
+  const after = cloneHistoryDocument(before)
   after.layers[0].pixels[16004003] = 255
   const target = cloneHistoryDocument(after)
   const compileStart = performance.now()
@@ -153,4 +184,22 @@ it('transfers compact history tiles without invoking getters and does not reinst
   expect(copy.layers[0].runtimeRaster).toBeUndefined()
   expect(copy.layers[0].pixels[0]).toBe(77)
   expect(copy.animation!.cels[0].surface!.pixels).toBe(copy.layers[0].pixels)
+})
+// Exercise the native byte layout without escaping the published buffer.
+it.each(['rgba', 'indexed'] as const)('replays overlapping %s bytes across a tile seam and preserves the prior publication', mode => {
+  vi.stubEnv('VITE_MOONSPRITE_TILED_RASTER', '1')
+  try {
+    const doc = createDocument('tile seam', 65, 2, mode), layer = doc.layers[0], old = publishedRaster(layer)!
+    const path = ['layers', '0', 'pixels'], origin = [{ x: 0, y: 0 }]
+    const entry = hydrateLocalHistoryDelta(doc, { label: 'bytes', bytes: 10, invalidation: {kind: 'full'}, affectedLayerIds: [layer.id], requiresAnimationSelectionNormalization: false,
+      origins: { before: origin, after: origin }, patches: [
+        { path, offset: 255, before: new Uint8Array(3), after: Uint8Array.of(17,34,51) },
+        { path, offset: 256, before: Uint8Array.of(34), after: Uint8Array.of(68) }
+      ] })
+    entry.redo(); const edited = publishedRaster(layer)!
+    expect(edited.readRegion(63,0,2,1)).toEqual(Uint32Array.of(0x11000000,0x3344))
+    expect(publishedRaster(doc.animation!.cels[0].surface!)).toBe(edited)
+    entry.undo(); expect(publishedRaster(layer)?.readRegion(63,0,2,1)).toEqual(new Uint32Array(2))
+    expect(old.read(63,0)).toBe(0); expect(edited.read(64,0)).toBe(0x3344)
+  } finally { vi.unstubAllEnvs() }
 })

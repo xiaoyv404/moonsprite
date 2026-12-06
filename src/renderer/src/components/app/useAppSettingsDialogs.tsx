@@ -21,6 +21,7 @@ export function useAppSettingsDialogs({ setGridSettingsOpen, setDocumentSizePres
   const [preferencesOpen, setPreferencesOpen] = useState(false)
   const [preferencesInitialSection, setPreferencesInitialSection] = useState<PreferenceSection>('general')
   const [shortcutOpen, setShortcutOpen] = useState(false)
+  const openShortcuts = useCallback(() => setShortcutOpen(true), [])
   const [extensionSettingsId, setExtensionSettingsId] = useState<string | null>(null)
   const openPreferences = useCallback((section: PreferenceSection = 'general'): void => {
     setPreferencesInitialSection(section)
@@ -55,6 +56,7 @@ export function useAppSettingsDialogs({ setGridSettingsOpen, setDocumentSizePres
     preferencesOpen,
     setPreferencesOpen,
     shortcutOpen,
+    openShortcuts,
     setShortcutOpen,
     extensionSettingsOpen: extensionSettingsId !== null,
     openExtensionSettings: setExtensionSettingsId,

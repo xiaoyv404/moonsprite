@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createDocument, getActiveLayer } from '@/core/document'
 import { brushMaskOffsets, brushPathStampPoints, brushStampAnchor } from '@/core/tools-brush'
 import { rasterLinePoints, selectionContains } from '@/core/selection'
+import { deviceAlignedPixelRect } from '@/core/canvas-render-plan'
 import type { BrushShape } from '@shared/types-brush'
 import type { SelectionMask } from '@shared/types-selection'
 import { sessionFromDocument } from '@/store/workspace-session'
@@ -22,6 +23,28 @@ function reference(centers: readonly { x: number; y: number }[], size: number, s
 }
 
 describe('solid brush path preview', () => {
+  it.each(['solid', 'grain', 'wood', 'cracks'] as const)('matches direct %s stamps on the device grid when zoomed out', texture => {
+    const document = createDocument('line', 80, 64, 'rgba'), session = sessionFromDocument(document), size = 17
+    Object.assign(session, { tool: 'line', brushSize: size, brushShape: 'round', brushTextureScale: 2 })
+    const path = [...rasterLinePoints({ x: -5, y: 5 }, { x: 53, y: 37 }), ...rasterLinePoints({ x: 53, y: 37 }, { x: 22, y: 18 })]
+    const zoom = 0.375, scale = { x: 2, y: 2 }, copy = { originX: 1.25, originY: 2.5, fromX: 4, fromY: 6, toX: 58, toY: 39 }
+    const expected = new Set<string>(), actual = new Set<string>(), colorAt = vi.fn(() => session.primaryColor)
+    const cover = (set: Set<string>, r: { x: number; y: number; width: number; height: number }) => {
+      for (let y = r.y * 2; y < 2 * (r.y + r.height); y++) for (let x = r.x * 2; x < 2 * (r.x + r.width); x++) set.add(`${x}:${y}`)
+    }
+    for (const c of brushPathStampPoints(path, size, null, 0, 'round')) {
+      const ox = c.x - 8, oy = c.y - 8
+      for (const p of brushMaskOffsets(size, 'round', texture, 2, ox, oy)) {
+        const x = ox + p.x, y = oy + p.y
+        if (x >= copy.fromX && x < copy.toX && y >= copy.fromY && y < copy.toY) cover(expected, deviceAlignedPixelRect(copy.originX, copy.originY, zoom, x, y, scale))
+      }
+    }
+    createCanvasBrushPath({ document, session, currentSession: session, currentActiveLayer: document.layers[0], activeBrushTexture: texture,
+      brushPatternOrigin: () => path[0], repeatCopies: [copy], view: { zoom }, deviceScale: scale, previewColorAt: colorAt, uniformLinePaint: () => true,
+      fillPreviewPixelRects: (entries: { pixelRect: ReturnType<typeof deviceAlignedPixelRect> }[]) => entries.forEach(e => cover(actual, e.pixelRect))
+    } as unknown as Parameters<typeof createCanvasBrushPath>[0]).drawBrushPathPreview(path, session.primaryColor)
+    expect(actual).toEqual(expected); expect(colorAt).toHaveBeenCalledOnce()
+  })
   for (const [shape, angle] of [['round', 0], ['round', 23], ['square', 0], ['square', 90], ['line', 0]] as const) {
     it.each([1, 2, 17, 32])(`matches stamped ${shape} footprint at ${angle} degrees, size %s`, size => {
       const path = [...rasterLinePoints({ x: -5, y: 3 }, { x: 72, y: 60 }), ...rasterLinePoints({ x: 72, y: 60 }, { x: 20, y: 12 })]

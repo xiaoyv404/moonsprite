@@ -1,4 +1,5 @@
-import type { BrushShape } from '@shared/types-brush'
+import type { BrushShape, BrushTexture } from '@shared/types-brush'
+import { brushTextureContains } from '@/core/tools-pixel-edit'
 import type { RgbaColor } from '@shared/types-color'
 import type { SelectionMask } from '@shared/types-selection'
 import { selectionContains } from '@/core/selection'
@@ -8,15 +9,18 @@ interface Span { y: number; left: number; right: number }
 
 /** Merge exact solid stamp footprints before visiting/compositing pixels. */
 export function solidBrushPathSpans(centers: readonly { x: number; y: number }[], size: number, shape: BrushShape,
-  angle: number, optimizedRotation: boolean, width: number, height: number): Span[] {
+  angle: number, optimizedRotation: boolean, width: number, height: number,
+  clip?: { fromX: number; fromY: number; toX: number; toY: number }): Span[] {
   const footprint = solidBrushPreviewRowSpans(size, shape, angle, optimizedRotation)
   const anchor = brushStampAnchor(size, null, angle, shape)
   const rows = new Map<number, Array<{ left: number; right: number }>>()
+  const x0 = Math.max(0, clip?.fromX ?? 0), x1 = Math.min(width, clip?.toX ?? width)
+  const y0 = Math.max(0, clip?.fromY ?? 0), y1 = Math.min(height, clip?.toY ?? height)
   for (const center of centers) for (const span of footprint) {
     const y = center.y - anchor.y + span.y
-    if (y < 0 || y >= height) continue
-    const left = Math.max(0, center.x - anchor.x + span.left)
-    const right = Math.min(width - 1, center.x - anchor.x + span.right)
+    if (y < y0 || y >= y1) continue
+    const left = Math.max(x0, center.x - anchor.x + span.left)
+    const right = Math.min(x1 - 1, center.x - anchor.x + span.right)
     if (left > right) continue
     const row = rows.get(y)
     if (row) row.push({ left, right })
@@ -34,6 +38,22 @@ export function solidBrushPathSpans(centers: readonly { x: number; y: number }[]
     merged.push({ y, left, right })
   }
   return merged
+}
+
+/** Built-in document-aligned textures can be applied once to the union instead of to every stamp. */
+export function textureBrushPathSpans(spans: Span[], texture: BrushTexture, scale: number): Span[] {
+  if (texture === 'solid') return spans
+  const result: Span[] = []
+  for (const span of spans) {
+    let left = span.left
+    for (let x = left; x <= span.right; x++) {
+      if (brushTextureContains(texture, x, span.y, scale)) continue
+      if (x > left) result.push({ y: span.y, left, right: x - 1 })
+      left = x + 1
+    }
+    if (left <= span.right) result.push({ y: span.y, left, right: span.right })
+  }
+  return result
 }
 
 /** Same-color runs keep long, wide previews from allocating a path per pixel. */

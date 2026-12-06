@@ -152,7 +152,7 @@ export function renderCanvasSelectionPreview({
   } | null
   selectionHitAt: (clientX: number, clientY: number) => import('@/core/canvas-input').SelectionHit
   drawSelectionCursorCorners: (pixelX: number, pixelY: number, color: string) => void
-}) {
+}, detachedCursor = false) {
   const selectionDrag = canvasGestureForPreview(inputRef.current.drag)
   if (selectionDrag?.kind === 'marquee' && (selectionDrag.moved || selectionDrag.quickSelectCell)) {
     const displaySelection = selectionDrag.marqueeDisplaySelection ?? selectionDrag.marqueePreviewSelection
@@ -236,6 +236,15 @@ export function renderCanvasSelectionPreview({
     if (magicPreview === magicPreviewFlash?.current) magicPreviewFlash.presented()
     window.__moonSpriteCanvasProbe?.recordOperationStage?.('magic-wand.preview-render', performance.now() - startedAt)
   }
+  if (!detachedCursor) renderSelectionCursorPreview({ inputRef, session, document, canRenderToolPreview, repeatedDocumentPointsAt,
+    selectionHitAt, sampleCompositeForPreview, checkerboard, selectionPreviewColorForBackground, drawSelectionCursorCorners }, selectionDrag)
+}
+
+export function renderSelectionCursorPreview({ inputRef, session, document, canRenderToolPreview, repeatedDocumentPointsAt,
+  selectionHitAt, sampleCompositeForPreview, checkerboard, selectionPreviewColorForBackground, drawSelectionCursorCorners
+}: Pick<Parameters<typeof renderCanvasSelectionPreview>[0], 'inputRef' | 'session' | 'document' | 'canRenderToolPreview' | 'repeatedDocumentPointsAt' |
+  'selectionHitAt' | 'sampleCompositeForPreview' | 'checkerboard' | 'selectionPreviewColorForBackground' | 'drawSelectionCursorCorners'>,
+  selectionDrag: DragState | null = null) {
   const activeSelectionCreation = selectionDrag?.kind === 'marquee' || selectionDrag?.kind === 'lasso' || selectionDrag?.kind === 'polygon-lasso'
   const selectionCreationPointerVisible = inputRef.current.pointer.visible || activeSelectionCreation
   // Brush hover only refreshes its separate overlay; corner marks painted on

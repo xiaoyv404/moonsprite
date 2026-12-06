@@ -326,7 +326,7 @@ export interface ProjectEncodeWorkerPayload {
 }
 
 export interface ProjectEncodeWorkerResult {
-  diagnosticTiming?: { resourcesMs: number; zipMs: number; rehydrateMs?: number }
+  diagnosticTiming?: import('./project-save-worker-timing').ProjectSaveWorkerTiming
   data: Uint8Array
   sourcePath: string | null
   reusableEntries: ProjectArchiveReuseEntry[]
@@ -335,6 +335,7 @@ export interface ProjectEncodeWorkerResult {
 
 export interface ProjectEncodeWorkerResponse {
   id: number
+  progress?: import('./project-tile-transfer').TileReply
   result?: ProjectEncodeWorkerResult
   error?: string
 }

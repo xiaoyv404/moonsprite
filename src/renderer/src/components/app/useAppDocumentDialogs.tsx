@@ -195,7 +195,7 @@ export function useAppDocumentDialogs({
         open={newOpen}
         presets={documentSizePresets}
         onClose={() => setNewOpen(false)}
-        onCreate={(name, width, height, mode, recordDrawing) => void createDocumentAndShow(name, width, height, mode, recordDrawing)}
+        onCreate={createDocumentAndShow}
       />
       {session && (
         <CanvasResizeDialog

@@ -1,4 +1,5 @@
 import { createCanvasStrokeBrush, type StrokePreferences } from './canvas-stroke-brush'
+import { RoundStrokeDamage } from './canvas-round-stroke-damage'
 import type { PointerClientPoint } from '@/core/canvas-input'
 import type { RgbaColor } from '@shared/types-color'
 import type { SelectionMask, SelectionRect } from '@shared/types-selection'
@@ -56,6 +57,9 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
 
   const repeatMode = session.view.tileRepeatMode ?? 'off'
   const batchSimpleStrokeInvalidation = repeatMode === 'off' && !hasSymmetry(session.symmetryAxes)
+  const damage = session.tool === 'pencil' && session.brushShape === 'round' && session.brushSize >= 64 &&
+    batchSimpleStrokeInvalidation && !session.perfectPixels && !drag.isoAlignedStroke && !activeBrushImage && activeBrushTexture === 'solid' &&
+    session.inkMode === 'simple' && !activeBrushDither?.enabled && !drag.colorReplacement ? new RoundStrokeDamage(session.brushSize) : undefined
   let batchedStrokeInvalidation: SelectionRect | null = null
   const batchedFineInvalidations: SelectionRect[] = []
   const queueStrokeInvalidation = (from: Point, to: Point, size: number, angle: number): void => {
@@ -134,7 +138,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
   let segmentStartAngle = drag.path?.at(-1)?.angle ?? 0
   let segmentStartColor = drag.lastBrushColor ?? drag.color ?? activeColor()
   let segmentStartGradient = drag.path?.at(-1)?.gradient
-  let rebuiltStroke = false
+  let moved = false
   const perfectPixelInvalidations: SelectionRect[] = []
   const paintRepeatedSegment = (
   from: Point,
@@ -158,6 +162,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
       const gradient = brushLineGradient(fromGradient, toGradient)
       const interpolate = (start: number, end: number, progress: number): number => start + (end - start) * progress
       paintLine(session.document, activePaintLayer(session), drag.edit!, from.x, from.y, to.x, to.y, session.brushSize, color, paintSelectionForDrag(drag), session.brushShape, session.tool === 'pencil' || session.tool === 'eraser' ? activeBrushTexture : 'solid', session.brushTextureScale, session.tool === 'pencil' || session.tool === 'eraser' ? activeBrushImage : null, session.brushImageSettings, proceduralAntialiasStrength, activeBrushPaintMode, drag.patternOrigin, algorithm, session.symmetryAxes, symmetryCenter, drag.colorReplacement, {
+        damage,
         fromSize,
         toSize,
         fromOpacityScale,
@@ -313,6 +318,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
     && sameRgbaColor(segmentStartGradient.startColor, sampleGradient.startColor)
     && sameRgbaColor(segmentStartGradient.endColor, sampleGradient.endColor))
     if (samePoint && acceptedSize === segmentStartSize && dynamics.opacityScale === segmentStartOpacityScale && sameColor && sameGradient) continue
+    moved = true
     drag.last = point
     drag.tileRepeatPoint = repeatedPoint
     drag.lastBrushSize = acceptedSize
@@ -363,18 +369,8 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
       paintRepeatedSegment(segmentStart, repeatedPoint, segmentStartSize, acceptedSize, segmentStartOpacityScale, dynamics.opacityScale, segmentStartAngle, brushAngleWithDynamics(session, dynamics.angle), segmentStartColor, segmentStartGradient, sampleGradient)
       drag.path = [{ ...repeatedPoint, size: acceptedSize, opacityScale: dynamics.opacityScale, angle: brushAngleWithDynamics(session, dynamics.angle), color: sampleColor, gradient: sampleGradient }]
     }
-    if (rebuiltStroke) {
-      // Perfect-pixel corner repair rebuilds the edit buffer, but it does
-      // not require invalidating the whole document. Repaint the rebuilt
-      // path envelope so large documents keep the live preview responsive.
-      const rebuiltPath = drag.path ?? []
-      for (let index = 1; index < rebuiltPath.length; index += 1) {
-        const from = rebuiltPath[index - 1]
-        const to = rebuiltPath[index]
-        queueStrokeInvalidation(from, to, Math.max(from.size ?? session.brushSize, to.size ?? session.brushSize), Math.max(from.angle ?? 0, to.angle ?? 0))
-      }
-    } else if (repeatMode === 'off') {
-      queueStrokeInvalidation(segmentStart, repeatedPoint, Math.max(segmentStartSize, acceptedSize), Math.max(segmentStartAngle, brushAngleWithDynamics(session, dynamics.angle)))
+    if (repeatMode === 'off') {
+      if (!damage || damage.needsEnvelope) queueStrokeInvalidation(segmentStart, repeatedPoint, Math.max(segmentStartSize, acceptedSize), Math.max(segmentStartAngle, brushAngleWithDynamics(session, dynamics.angle)))
     } else for (const segment of tileRepeatLineSegments(segmentStart, repeatedPoint, session.document.width, session.document.height, repeatMode)) {
       queueStrokeInvalidation(segment.from, segment.to, Math.max(segmentStartSize, acceptedSize), Math.max(segmentStartAngle, brushAngleWithDynamics(session, dynamics.angle)))
     }
@@ -390,11 +386,12 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
   // whole surface here made every pointer sample rebuild the full 4K
   // canvas and caused the multi-hundred-millisecond stalls reported by
   // large projects.
+  if (damage) for (const rect of damage.bands.values()) invalidateCompositeRect(rect)
   for (const rect of batchedFineInvalidations) invalidateCompositeRect(rect)
   if (batchedStrokeInvalidation) invalidateCompositeRect(batchedStrokeInvalidation)
   for (const rect of perfectPixelInvalidations) invalidateCompositeRect(rect)
   // Map size is not a change counter: compact strokes use edit.points,
   // and partial opacity can modify existing entries without growing it.
-  if (perfectPixelInvalidations.length === 0 && batchedFineInvalidations.length === 0 && !batchedStrokeInvalidation && batchSimpleStrokeInvalidation) return
+  if (!(damage && moved) && perfectPixelInvalidations.length === 0 && batchedFineInvalidations.length === 0 && !batchedStrokeInvalidation && batchSimpleStrokeInvalidation) return
   scheduleDraw(); return
 }

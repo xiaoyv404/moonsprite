@@ -1,4 +1,7 @@
 import { brushPreviewNeedsComposite } from './canvas-brush-layer-preview'
+import { fillSolidTip } from './canvas-solid-tip-fill'
+import type { FrameHoverPreview } from './canvas-frame-hover'
+import { canOverlayShiftPencil, drawShiftPencilOverlay, type ShiftOverlayConfig } from './canvas-shift-pencil-overlay'
 import { isWorkspaceResizing } from './workspace-resize'
 import { useEffect, useRef } from 'react'
 import type { RgbaColor } from '@shared/types-color'
@@ -25,6 +28,7 @@ import { canvasBrushHoverSize } from './canvas-brush-hover-size'
 import { BrushPreviewCompositeCache, BrushPreviewStackCache, brushAngleWithDynamics, brushBaseAngle } from './canvas-stage-helpers'
 import { createCompositeBrushPreviewColorAt, drawCompositeBrushPreviewPixels } from './canvas-brush-composite-preview'
 interface Ports {
+  readonly shiftOverlay: ShiftOverlayConfig
   readonly canvasRef: import('react').RefObject<HTMLCanvasElement | null>
   readonly inputRef: import('react').RefObject<CanvasInputState>
   readonly brushPreviewMode: import('@/core/file-preferences').BrushPreviewMode
@@ -33,14 +37,8 @@ interface Ports {
   readonly drawingBrushPreviewEnabled: boolean
   readonly liveViewRef: import('react').RefObject<import('@shared/types-view').ViewState>
   readonly session: DocumentSession
-  readonly stageSize: () => {
-    width: number
-    height: number
-  }
-  readonly stageDisplaySize: () => {
-    width: number
-    height: number
-  }
+  readonly stageSize: () => { width: number; height: number }
+  readonly stageDisplaySize: () => { width: number; height: number }
   readonly interfaceScale: import('@/core/file-preferences').UiScale
   readonly repeatedDocumentPointsAt: (
     clientX: number,
@@ -83,19 +81,17 @@ export function useCanvasBrushOverlay(ports: Ports) {
     const session = state.sessions.find((item) => item.document.id === ports.session.document.id) ?? ports.session
     return isToolAvailableForSession(session, session.tool)
   })
-  // The brush cursor is a transient overlay. Keeping it off the document
-  // canvas means pointer movement does not force a full layer composite.
   const brushPreviewCanvasRef = useRef<HTMLCanvasElement>(null)
   const damageRef = useRef(new CanvasOverlayDamage())
   const brushPreviewDrawRef = useRef<() => void>(() => {})
+  const frameHoverRef = useRef<FrameHoverPreview | null>(null)
   const brushPreviewRequestRef = useRef<number | null>(null)
   const brushPreviewCompositeCacheRef = useRef<BrushPreviewCompositeCache | null>(null)
   const brushPreviewStackCacheRef = useRef<BrushPreviewStackCache | null>(null)
   const brushPreviewOverlaySupported = (currentSession: DocumentSession): boolean => {
     if (currentSession.animationPlaying || !isToolAvailableForSession(currentSession, currentSession.tool)) return false
-    // Shift-connected strokes are rendered on the document canvas. Updating
-    // only this cursor overlay leaves the line frozen at the last full draw.
-    if (ports.inputRef.current.shiftLinePreview && (currentSession.tool === 'pencil' || currentSession.tool === 'eraser')) return false
+    if (ports.inputRef.current.shiftLinePreview && (currentSession.tool === 'pencil' || currentSession.tool === 'eraser') &&
+      (!ports.shiftOverlay?.enabled || ports.inputRef.current.drag || ports.liveViewRef.current.relativeLuminance || !canOverlayShiftPencil(currentSession))) return false
     if (
       !ports.inputRef.current.modifierBrushSize && ports.temporaryMoveActive?.(
         {
@@ -108,6 +104,7 @@ export function useCanvasBrushOverlay(ports: Ports) {
       )
     )
       return false
+    if (frameHoverRef.current?.supports(currentSession, ports.inputRef.current, ports.liveViewRef.current, ports.brushPreviewMode)) return true
     if (currentSession.tool === 'selection' && currentSession.selectionKind === 'brush') {
       const drag = ports.inputRef.current.drag
       return !currentSession.freeTransformActive && (!drag || drag.kind === 'selection-brush') && ports.inputRef.current.pointer.visible && !ports.inputRef.current.spaceHeld && !ports.inputRef.current.sampling
@@ -166,11 +163,15 @@ export function useCanvasBrushOverlay(ports: Ports) {
     context.setTransform(deviceScale.x, 0, 0, deviceScale.y, 0, 0)
     damageRef.current.clear(context, overlay)
     if (!brushPreviewOverlaySupported(currentSession)) return
+    if (frameHoverRef.current?.supports(currentSession, ports.inputRef.current, ports.liveViewRef.current, ports.brushPreviewMode))
+      return frameHoverRef.current.draw(context, damageRef.current)
     const pointerLocation = ports.repeatedDocumentPointsAt(ports.inputRef.current.pointer.clientX, ports.inputRef.current.pointer.clientY)
     const point = pointerLocation?.local ?? ports.inputRef.current.pointer.point
     if (!point) return
     const view = ports.liveViewRef.current
     const renderPlan = createCanvasRenderPlan(rect.width, rect.height, currentSession.document, view, ports.rotationIndicatorPosition, deviceScale)
+    if (ports.inputRef.current.shiftLinePreview && currentSession.tool === 'pencil')
+      drawShiftPencilOverlay(context, currentSession, point, ports.shiftOverlay, renderPlan, view.zoom, deviceScale, ports.optimizedRotationEnabled, damageRef.current)
     const selectionBrush = currentSession.tool === 'selection' && currentSession.selectionKind === 'brush'
     if (currentSession.tool === 'smooth' || selectionBrush) {
       const layer = activePaintLayer(currentSession)
@@ -283,36 +284,29 @@ export function useCanvasBrushOverlay(ports: Ports) {
     const compositeColorAt = compositedPreview && compositeSampler
       ? createCompositeBrushPreviewColorAt(currentSession, activeLayer, compositeSampler, brushPreviewCompositeCacheRef)
       : null
-    const outline = new CanvasAdaptiveOutline()
+    if (!complexStackPreview && !drawing && !erasing && ports.brushPreviewMode !== 'edge') {
+      context.fillStyle = `rgb(${previewColor.r} ${previewColor.g} ${previewColor.b} / ${previewColor.a / 255})`
+      fillSolidTip(context, spans, brushPoint.x - before.x, brushPoint.y - before.y, currentSession.document, renderPlan, view.zoom, deviceScale, damageRef.current)
+    }
+    if (!showOutline && !compositedPreview) return
     const outlineRows = spans.map((span) => ({
       y: brushPoint.y - before.y + span.y,
       left: brushPoint.x - before.x + span.left,
       right: brushPoint.x - before.x + span.right
     }))
-    const rows = outlineRows.flatMap((row) => {
-      const left = Math.max(0, row.left)
-      const right = Math.min(currentSession.document.width - 1, row.right)
-      return row.y >= 0 && row.y < currentSession.document.height && right >= left ? [{ y: row.y, left, right }] : []
-    })
     if (compositedPreview) {
+      const rows = outlineRows.flatMap((row) => {
+        const left = Math.max(0, row.left)
+        const right = Math.min(currentSession.document.width - 1, row.right)
+        return row.y >= 0 && row.y < currentSession.document.height && right >= left ? [{ y: row.y, left, right }] : []
+      })
       drawCompositeBrushPreviewPixels(context, rows, renderPlan, view.zoom, deviceScale, compositeColorAt!, deviceAlignedPixelRect, damageRef.current, ports.brushEdgeThickness ?? 1)
-    } else if (complexStackPreview) { /* outline below */
-    } else {
-      context.fillStyle = `rgb(${previewColor.r} ${previewColor.g} ${previewColor.b} / ${previewColor.a / 255})`
-      context.beginPath()
-      for (const row of rows) {
-        const first = deviceAlignedPixelRect(renderPlan.originX, renderPlan.originY, view.zoom, row.left, row.y, deviceScale)
-        const last = deviceAlignedPixelRect(renderPlan.originX, renderPlan.originY, view.zoom, row.right, row.y, deviceScale)
-        damageRef.current.include({ x: first.x, y: first.y, width: last.x + last.width - first.x, height: first.height }, deviceScale, (ports.brushEdgeThickness ?? 1) + 2)
-        context.rect(first.x, first.y, last.x + last.width - first.x, first.height)
-      }
-      if (!drawing && !erasing && ports.brushPreviewMode !== 'edge') context.fill()
     }
     if (!showOutline) return
     // Any preview that draws an outline must use the complete brush geometry,
     // including the part outside the document. This keeps edge-mode pencils
     // and every eraser mode readable when the cursor reaches the canvas edge.
-    const borderRows = showOutline ? outlineRows : rows
+    const outline = new CanvasAdaptiveOutline(), borderRows = outlineRows
     context.lineWidth = ports.brushEdgeThickness ?? 1
     alignCanvasStrokePath(context)
     context.beginPath()
@@ -384,13 +378,14 @@ export function useCanvasBrushOverlay(ports: Ports) {
   useEffect(
     () => () => {
       if (brushPreviewRequestRef.current !== null) window.cancelAnimationFrame(brushPreviewRequestRef.current)
+      frameHoverRef.current = null
       brushPreviewRequestRef.current = null
     },
     [ports.session.document.id]
   )
   return {
     brushPreviewCanvasRef,
-    brushPreviewDrawRef,
+    brushPreviewDrawRef, frameHoverRef,
     brushPreviewCompositeCacheRef,
     brushPreviewStackCacheRef,
     brushPreviewOverlaySupported,

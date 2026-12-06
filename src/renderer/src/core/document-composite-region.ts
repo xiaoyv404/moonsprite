@@ -6,6 +6,7 @@ import type { SpriteDocument } from '@shared/types-document'
 import { TRANSPARENT, writeRgbaPixel } from './raster'
 import { lazyRuntimeRasterForSurface, readSurfacePackedLocal, readSurfaceRgbaRegion } from './runtime-raster'
 import { hasEnabledLayerStyles } from './layer-styles'
+import { publishedRaster } from './raster-storage/surface'
 import { rasterContentBounds, layerIndexAt } from './document-model'
 import { type DocumentCompositeCache } from './document-composite-cache'
 import { activeCelMasksByLayer, normalCompositeLayers, opacityGroupCompositeStack } from './document-composite-plan'
@@ -22,7 +23,7 @@ export function compositeRegion(document: SpriteDocument, startX: number, startY
     const activeMasks = activeCelMasksByLayer(document)
     if (!layer.visible || layer.opacity <= 0) return output
     if (layer.kind !== 'adjustment' && !hasEnabledLayerStyles(layer.layerStyles) && !activeMasks.has(layer.id) && layer.opacity === 1 && layer.format === 'rgba') {
-      if (lazyRuntimeRasterForSurface(layer)) {
+      if (publishedRaster(layer) || lazyRuntimeRasterForSurface(layer)) {
         return readSurfaceRgbaRegion(layer, startX - layer.offsetX, startY - layer.offsetY, width, height)
       }
       for (let y = 0; y < height; y += 1) {

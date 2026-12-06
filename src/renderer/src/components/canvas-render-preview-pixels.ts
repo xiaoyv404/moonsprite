@@ -14,6 +14,10 @@ import { transparencyColorAt } from '@/core/canvas-visuals'
 import { type RasterContext2D } from '@/components/canvas-selection-renderer'
 import { tileRepeatMappedPointForCopies, tileRepeatPreviewPlacements } from '@/core/tilemap'
 import { brushOpacityScale } from '@/core/pressure'
+import { hasSymmetry } from '@/core/symmetry'
+import { unboundedOutlineRows } from '@/core/shape-preview'
+import { fillOpaqueShapeRows } from './canvas-opaque-shape-rows'
+import type { SelectionRect, SelectionMask } from '@shared/types-selection'
 import type * as React from 'react'
 import type { DocumentSession } from '@/store/workspace-types'
 
@@ -205,7 +209,23 @@ export function createCanvasPreviewPixels({
     }
     return pixelRects
   }
+  const uniformPaint = (color: RgbaColor): boolean => {
+    const s = currentSession, layer = document.layers[0]
+    return color.a === 255 && s.brushOpacity === 100 && !hasSymmetry(s.symmetryAxes) && !isolatedLayerMask && !s.activeLayerMaskId &&
+      document.layers.length === 1 && layer.id === currentActiveLayer.id && layer.visible && !layer.kind && !layer.groupId && !layer.layerStyles &&
+      !layer.clippingMask && !layer.background && layer.opacity === 1 && layer.blendMode === 'normal' && document.colorMode === 'rgba' &&
+      (document.pixelFormat ?? 'rgba32') === 'rgba32' && !document.animation?.layerMasks?.length && repeatCopies.length === 1 && (view.tileRepeatMode ?? 'off') === 'off'
+  }
   return {
+    uniformLinePaint: (color: RgbaColor) => currentSession.tool === 'line' && currentSession.inkMode === 'simple' && uniformPaint(color),
+    drawOpaqueShapeRows(bounds: SelectionRect, angle: number, radius: number, color: RgbaColor, selection: SelectionMask | null): boolean {
+      const s = currentSession, copy = repeatCopies[0]
+      if (selection || s.brushSize < 2 || !uniformPaint(color)) return false
+      const rows = unboundedOutlineRows(bounds, s.shapeKind, angle, radius, s.brushSize)
+      if (!rows) return false
+      return fillOpaqueShapeRows(context, rows, copy, document.width, document.height, view.zoom, deviceScale,
+        (x, y) => canvasPreviewDisplayColor(previewColorAt(x, y, false, 255, color), Boolean(view.relativeLuminance)))
+    },
     activeLayer,
     compositePointSampler,
     compositePointReplacementSampler,

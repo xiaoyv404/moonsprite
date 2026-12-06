@@ -52,7 +52,11 @@ export function createWorkspaceRecoveryCommands({ get, set , services: { recover
           id: session.recoveryOriginId ?? session.document.id,
           document: session.document,
           revision: session.revision,
-          contentRevision: session.contentRevision
+          contentRevision: session.contentRevision,
+          currentRevisions: () => {
+            const current = get().sessions.find(item => item.document === session.document)
+            return { revision: current?.revision, contentRevision: current?.contentRevision }
+          }
         })))
         diagnostic?.finish(flushFailed ? 'error' : 'ok')
       } catch (error) {

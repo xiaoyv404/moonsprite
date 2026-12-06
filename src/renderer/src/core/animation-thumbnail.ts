@@ -197,7 +197,6 @@ export const renderLayerMaskThumbnailPixels = (
   const canvasHeight = Math.max(1, Math.trunc(documentHeight))
   const maskWidth = Math.max(1, Math.trunc(mask.width))
   const maskHeight = Math.max(1, Math.trunc(mask.height))
-  if (mask.pixels.length < maskWidth * maskHeight * 4) return output
 
   const scale = Math.min(outputWidth / canvasWidth, outputHeight / canvasHeight)
   if (!Number.isFinite(scale) || scale <= 0) return output
@@ -215,10 +214,10 @@ export const renderLayerMaskThumbnailPixels = (
     const sourceX = Math.floor(canvasX - maskOffsetX)
     const sourceY = Math.floor(canvasY - maskOffsetY)
     if (sourceX < 0 || sourceY < 0 || sourceX >= maskWidth || sourceY >= maskHeight) continue
-    const sourceIndex = (sourceY * maskWidth + sourceX) * 4
-    const alpha = mask.pixels[sourceIndex + 3] / 255
+    const packed = readSurfacePackedLocal(mask, sourceX, sourceY)
+    const alpha = (packed >>> 24) / 255
     if (alpha <= 0) continue
-    const gray = Math.round((mask.pixels[sourceIndex] + mask.pixels[sourceIndex + 1] + mask.pixels[sourceIndex + 2]) / 3)
+    const gray = Math.round(((packed & 255) + (packed >>> 8 & 255) + (packed >>> 16 & 255)) / 3)
     const value = Math.round(gray * alpha + 255 * (1 - alpha))
     const targetIndex = (y * outputWidth + x) * 4
     output[targetIndex] = value

@@ -6,6 +6,7 @@ import { supportsIncrementalPreview } from './preview-point-sampler'
 import { compileCompositePointSampler } from './document-composite-sampling'
 import { lazyRuntimeRasterForSurface, readSurfacePackedLocal } from './runtime-raster'
 import { createProjectedStackRenderer } from './preview-projected-stack'
+import { publishedRaster } from './raster-storage/surface'
 
 /** Render a projected rectangle in layer/scanline order, like the software
  * scale-down renderer. Source coordinates skip unsampled rows and columns. */
@@ -44,14 +45,16 @@ export function createPreviewProjectedRenderer(document: SpriteDocument, isolate
       while (bottom > top && ys[bottom - 1] >= Math.min(document.height, layer.offsetY + layer.height)) bottom--
       if (left === right || top === bottom) continue
       // Resolve storage once per layer, without materializing sparse cels.
-      const dense = lazyRuntimeRasterForSurface(layer) ? null : layer.pixels
+      const tiled = publishedRaster(layer)
+      const dense = tiled || lazyRuntimeRasterForSurface(layer) ? null : layer.pixels
       for (let y = top; y < bottom; y++) {
         const row = (ys[y] - layer.offsetY) * layer.width
         for (let x = left; x < right; x++) {
           const index = row + xs[x] - layer.offsetX
           let c: RgbaColor | undefined
           let packed: number
-          if (!dense) packed = readSurfacePackedLocal(layer, xs[x] - layer.offsetX, ys[y] - layer.offsetY)
+          if (tiled) packed = tiled.read(xs[x] - layer.offsetX, ys[y] - layer.offsetY)
+          else if (!dense) packed = readSurfacePackedLocal(layer, xs[x] - layer.offsetX, ys[y] - layer.offsetY)
           else if (layer.format === 'indexed') packed = dense[index]
           else { const p = index * 4; packed = dense[p] | dense[p + 1] << 8 | dense[p + 2] << 16 | dense[p + 3] << 24 }
           if (layer.format === 'indexed') c = palette.get(packed)

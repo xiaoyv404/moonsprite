@@ -19,7 +19,7 @@ import {
 } from '@/core/tilemap'
 import type { DocumentSession } from '@/store/workspace-types'
 import { brushBaseAngle } from './canvas-stage-helpers'
-import { solidBrushPathSpans, visitSolidBrushPathColors } from './canvas-solid-brush-path'
+import { solidBrushPathSpans, textureBrushPathSpans, visitSolidBrushPathColors } from './canvas-solid-brush-path'
 export function createCanvasBrushPath({
   session,
   activeBrushImage,
@@ -39,6 +39,7 @@ export function createCanvasBrushPath({
   symmetryCenter,
   activeLayer,
   previewColorAt,
+  uniformLinePaint,
   previewLayerColorAt,
   drawTilemapEditPreviewTiles,
   queueTilesetTilePreview,
@@ -85,6 +86,7 @@ export function createCanvasBrushPath({
   optimizedRotationEnabled: boolean
   symmetryCenter: import('@/core/symmetry').SymmetryCenter
   activeLayer: import('@shared/types-layer').RasterLayer
+  uniformLinePaint?: (color: RgbaColor) => boolean
   previewColorAt: (
     pixelX: number,
     pixelY: number,
@@ -153,6 +155,9 @@ export function createCanvasBrushPath({
       : null
     const originalTilePixels = new Map<string, Uint8ClampedArray>()
     const previewTilePixels = new Map<string, Uint8ClampedArray>()
+    // Clip covered pixels, not line endpoints: a wide stamp can enter the
+    // viewport even when its center never does. Tile edits also feed a tileset preview.
+    const clip = !tilemapTarget && repeatCopies.length === 1 && (view.tileRepeatMode ?? 'off') === 'off' ? repeatCopies[0] : undefined
     const previewFillRects: Array<{ pixelRect: { x: number; y: number; width: number; height: number }; sampleX: number; sampleY: number; color: RgbaColor }> =
       []
     const queuePreviewPixel = (pixelX: number, pixelY: number, color: RgbaColor): void => {
@@ -168,16 +173,21 @@ export function createCanvasBrushPath({
     const centers = brushPathStampPoints(points, session.brushSize, activeBrushImage, previewAngle, session.brushShape)
     const exactSolidSpans = session.brushShape === 'round' || (session.brushShape === 'square' && previewAngle % 90 === 0)
       || (session.brushShape === 'line' && previewAngle % 360 === 0)
-    if (!activeBrushImage && activeBrushTexture === 'solid' && !activeBrushDither?.enabled && exactSolidSpans
+    const uniform = !baseline && !selection && !erase && uniformLinePaint?.(color)
+    const fullScale = Math.min(view.zoom * deviceScale.x, view.zoom * deviceScale.y) >= 1
+    const alignedTexture = session.tool === 'line' && (session.brushShape === 'round' || previewAngle % 360 === 0)
+    if (!activeBrushImage && (activeBrushTexture === 'solid' || alignedTexture) && !activeBrushDither?.enabled && exactSolidSpans
       && !hasSymmetry(session.symmetryAxes) && (view.tileRepeatMode ?? 'off') === 'off' && !tilemapTarget
-      && Math.min(view.zoom * deviceScale.x, view.zoom * deviceScale.y) >= 1) {
-      const spans = solidBrushPathSpans(centers, session.brushSize, session.brushShape, previewAngle, optimizedRotationEnabled, document.width, document.height)
-      visitSolidBrushPathColors(spans, selection, (x, y) => {
+      && (fullScale || uniform)) {
+      const spans = textureBrushPathSpans(solidBrushPathSpans(centers, session.brushSize, session.brushShape, previewAngle, optimizedRotationEnabled, document.width, document.height, clip), activeBrushTexture, session.brushTextureScale)
+      if (!spans.length) return
+      const sample = (x: number, y: number) => {
         const index = baseline ? layerIndexAt(activeLayer, x, y) : null
         const packed = index === null ? undefined : baseline?.get(index)
         const base = packed === undefined ? undefined : activeLayer.format === 'rgba' ? unpackColor(packed) : getPaletteEntry(document, packed).color
         return previewColorAt(x, y, erase, 255, color, base, Boolean(baseline && base && base.r === color.r && base.g === color.g && base.b === color.b && base.a === color.a))
-      }, (left, right, y, color) => {
+      }
+      const emit = (left: number, right: number, y: number, color: RgbaColor) => {
         for (const copy of repeatCopies) {
           if (y < copy.fromY || y >= copy.toY) continue
           const visibleLeft = Math.max(left, copy.fromX)
@@ -187,9 +197,14 @@ export function createCanvasBrushPath({
           const last = deviceAlignedPixelRect(copy.originX, copy.originY, view.zoom, visibleRight, y, deviceScale)
           previewFillRects.push({ pixelRect: { ...first, width: last.x + last.width - first.x }, sampleX: visibleLeft, sampleY: y, color })
         }
-      })
-      fillPreviewPixelRects(previewFillRects, erase)
-      return
+      }
+      const constant = uniform ? sample(spans[0].left, spans[0].y) : null
+      if (constant?.a === 255 || fullScale) {
+        if (constant?.a === 255) for (const row of spans) emit(row.left, row.right, row.y, constant)
+        else visitSolidBrushPathColors(spans, selection, sample, emit)
+        fillPreviewPixelRects(previewFillRects, erase)
+        return
+      }
     }
     if (overwriteImageBrushPixels) centers.reverse()
     for (const center of centers) {
@@ -223,6 +238,7 @@ export function createCanvasBrushPath({
           const mapped = tileRepeatMappedPointForCopies(target, document.width, document.height, view.tileRepeatMode ?? 'off', true)
           if (!mapped) continue
           const { x: pixelX, y: pixelY } = mapped.local
+          if (clip && (pixelX < clip.fromX || pixelX >= clip.toX || pixelY < clip.fromY || pixelY >= clip.toY)) continue
           const index = pixelY * document.width + pixelX
           if (
             pixelX < 0 ||

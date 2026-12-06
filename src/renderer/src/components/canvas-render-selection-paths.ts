@@ -254,7 +254,8 @@ export function createCanvasSelectionPaths({
     polygonPathPreviewRenderCacheRef.current = next
     return next
   }
-  const drawSelectionCursorCorners = (pixelX: number, pixelY: number, color: string): void => {
+  const drawSelectionCursorCorners = (pixelX: number, pixelY: number, color: string, target = context,
+    include?: (rect: ReturnType<typeof previewPixelRect>) => void): void => {
     // Selection creation keeps its corner marks alongside the optional
     // painting pointer. Move/resize/sampling cursors still own priority.
     const selectionPointer = cursorCanvas?.style.cursor === 'var(--cursor-crosshair)'
@@ -263,10 +264,12 @@ export function createCanvasSelectionPaths({
     const marks = selectionCursorCornerRects(pixelRect, deviceScale.x)
     const left = Math.min(...marks.map(mark => mark.x)), top = Math.min(...marks.map(mark => mark.y))
     const right = Math.max(...marks.map(mark => mark.x + mark.width)), bottom = Math.max(...marks.map(mark => mark.y + mark.height))
-    context.save()
-    context.fillStyle = customSelectionPreviewColor ?? canvasAdaptiveContrast(context, { x: left, y: top, width: right - left, height: bottom - top })
-    for (const mark of marks) context.fillRect(mark.x, mark.y, mark.width, mark.height)
-    context.restore()
+    const bounds = { x: left, y: top, width: right - left, height: bottom - top }
+    target.save()
+    target.fillStyle = customSelectionPreviewColor ?? canvasAdaptiveContrast(target, bounds, target === context ? undefined : cursorCanvas)
+    for (const mark of marks) target.fillRect(mark.x, mark.y, mark.width, mark.height)
+    target.restore()
+    include?.(bounds)
   }
   return {
     customSelectionPreviewColor,

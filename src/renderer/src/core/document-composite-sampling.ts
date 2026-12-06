@@ -126,8 +126,8 @@ export const compileCompositePointSampler = (document: SpriteDocument, layerId?:
     if (mask.id === layerId && replacement !== undefined) return maskCoverageFromColor(replacement)
     const index = layerIndexAt(mask, x, y)
     if (index === null) return 255
-    const offset = index * 4
-    return mask.pixels[offset + 3] === 0 ? 255 : mask.pixels[offset]
+    const packed = readSurfacePackedLocal(mask, index % mask.width, Math.floor(index / mask.width))
+    return packed >>> 24 ? packed & 255 : 255
   }
   const applyItemMask = (item: CompiledItem, source: RgbaColor, x: number, y: number, replacement: RgbaColor | undefined): RgbaColor => {
     const mask = itemMask(item)

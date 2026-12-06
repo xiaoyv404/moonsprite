@@ -269,6 +269,17 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 ### 8.2 已验证的迁移单元
 
+**重开工程后的 Cel 蒙版（2026-12-06）：** 解码打包包括帧上的图层及组蒙版，每个槽的存储独立绑定，编辑链接时仍由既有查找逻辑解析到规范蒙版。隔离显示、点采样、缩略图、普通图层合成改用只读栅格；需要暂时忽略源层不透明度时也不通过对象展开索取可写像素。归档仍写原始 RGBA。
+
+隔离 HOME、瓦片开关开启的 Tauri 编辑器经 `openPath` 重开 128² RGBA 工程，底图每像素为 `(18,52,86,255)`，蒙版除了一个灰度 64 的标记外全透明。进入 `selectLayerMask` 隔离编辑，生产铅笔用灰度 96 从 `(61,64)` 画到 `(67,64)`，保存；再从 `(80,65)` 画到 `(82,65)`，保存并撤销。打开、显示、选中、两笔提交、两次保存、撤销共 **8 个检查点**，蒙版、活动图层和源 Cel 均持有瓦片版本。每次写入后从恢复服务分别读回字节；撤销后独立解码两档，全图各对照 16,384 个原始蒙版像素及 16,384 个合成 RGBA 像素。期望值由坐标和底色生成：未画处保持不透明，灰度标记处 alpha=64，笔画处 alpha=96。两档和撤销后的活文档均匹配。
+
+| 恢复保存 | Worker `tiles` 实传 ID（本次运行） | 上传量 |
+|---|---|---:|
+| 跨界笔画后 | 底图 2、3、4、5；蒙版 7、13、21 | 7 块 / 114,688 字节 |
+| 第二笔后 | 蒙版索引 3 的 ID 由 21 变为 27；仅上传 27 | 1 块 / 16,384 字节 |
+
+两轮各观察到一次 `tile-manifest`。复验：使用前述隔离 rasterbench binary 执行 `VITE_MOONSPRITE_TILED_RASTER=1 node "$E/mask-cow-z2yKhp/run.mjs"`；原始数据 `$E/mask-cow-z2yKhp/trial-G7qw3J/result.json`。D3：`VITE_MOONSPRITE_TILED_RASTER=1 pnpm check:dev -- --risk=high src/renderer/src/core/{animation-thumbnail.ts,document-model.ts,document-composite-{mask,raster,sampling}.ts,raster-storage/{decoded.ts,decoded.test.ts},document-mask-composite.test.ts,animation-thumbnail.test.ts}`，模块边界、Web 类型检查、3 文件 12 项通过。桌面证据限普通图层的 Cel 蒙版与实心笔画；组蒙版编辑、其他工具、长期内存及真实输入延迟不在本轮样本内。
+
 **磁盘本地历史的跨瓦片字节补丁（2026-12-06）：** `hydrateLocalHistoryDelta` 按存储字节偏移回放，不对齐的首尾在瓦片事务里读改写；撤销仍逆序处理重叠补丁。旧缓冲区别名检查跳过已发布的 owner。检查点传输按逻辑 owner 输出稀疏数据，恢复历史栈时重建 COW 绑定。预试还定位到预览可见边界、投影采样和单层 RGBA 合成的可写视图读取：这些读取也已改走只读瓦片路径。
 
 隔离 HOME 的正常 Tauri 编辑器，开启本地历史。RGBA、Indexed 各写入一个 128×64、三帧工程与一个生产 `packLocalHistory` 打包的 v4 日志；通过 `writeLocalHistory` 落盘，工作区 `openPath` 自动恢复历史栈。日志内是构造的两段相互覆盖的字节补丁：第一段从第 4 行（从 0 计）x=62 的最后一个字节开始，跨过 x=64 瓦片接缝；第二段覆盖 x=64 的低字节。Indexed 工程显式包含全部使用的可见调色板 ID。工作区执行重做 → 恢复保存 → 撤销 → 恢复保存 → 再重做。两种格式均确认活动图层、源 Cel 和链接帧的权属一致且为 COW；普通副本持有独立 owner，版本和全部像素不变。每份恢复档写入后单独读回，最后独立解码检查活动层和全部三帧（每个表面 8,192 个像素）；4/4 档案均与各自状态一致。

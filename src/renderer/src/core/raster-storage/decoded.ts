@@ -53,7 +53,10 @@ export function packDecodedPublications(doc: SpriteDocument): DecodedPublication
     }
   }
   const members = new Map<Surface, Surface[]>()
-  for (const s of new Set<Surface>([...layers, ...cels.map(c => c.surface!)])) {
+  // Mask editing resolves linked slots to their canonical mask. Keep the
+  // stored slot payloads independent, even when they reuse archive bytes.
+  const masks = [...timeline?.layerMasks ?? [], ...timeline?.groupMasks ?? []].map(entry => entry.mask)
+  for (const s of new Set<Surface>([...layers, ...cels.map(c => c.surface!), ...masks])) {
     const owner = root(s), group = members.get(owner)
     if (group) group.push(s)
     else members.set(owner, [s])

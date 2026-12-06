@@ -4,6 +4,7 @@ import type { SelectionRect } from '@shared/types-selection'
 import type { SpriteDocument } from '@shared/types-document'
 import { blendWithMode, blendWithModeInto, TRANSPARENT } from './raster'
 import { acquireCompositeBuffer, releaseCompositeBuffer } from './buffer-pool'
+import { publishedRaster } from './raster-storage/surface'
 import {
   lazyRuntimeRasterForSurface,
   readSurfacePackedLocal,
@@ -40,8 +41,9 @@ export const compositeNormalLayers = (document: SpriteDocument, layers: readonly
       continue
     }
     const runtime = lazyRuntimeRasterForSurface(layer)
-    const rgbaPixels = !runtime && layer.format === 'rgba' ? layer.pixels : null
-    const indexedPixels = !runtime && layer.format === 'indexed' ? layer.pixels : null
+    const tiled = publishedRaster(layer), dense = !runtime && !tiled
+    const rgbaPixels = dense && layer.format === 'rgba' ? layer.pixels : null
+    const indexedPixels = dense && layer.format === 'indexed' ? layer.pixels : null
     const runtimeOpaqueIds = layer.format === 'indexed' ? (cache?.opaquePaletteIds(document.palette, revision) ?? new Set(document.palette.filter((entry) => entry.color.a > 0).map((entry) => entry.id))) : undefined
     const layerLeft = Math.max(startX, layer.offsetX)
     const top = Math.max(startY, layer.offsetY)
@@ -49,8 +51,8 @@ export const compositeNormalLayers = (document: SpriteDocument, layers: readonly
     const bottom = Math.min(startY + height, layer.offsetY + layer.height)
     if (layerRight <= layerLeft || bottom <= top) continue
     const opacity = layer.opacity
-    const rowRanges = !runtime && layer.width * layer.height <= MAX_ROW_RANGE_SCAN_PIXELS ? cache?.rowsFor(layer, document.palette, revision, dirtyRect) : undefined
-    const largeLayerTiles = Boolean(runtime) || (!rowRanges && Boolean(cache))
+    const rowRanges = dense && layer.width * layer.height <= MAX_ROW_RANGE_SCAN_PIXELS ? cache?.rowsFor(layer, document.palette, revision, dirtyRect) : undefined
+    const largeLayerTiles = Boolean(runtime) || (!tiled && !rowRanges && Boolean(cache))
     const tileSize = runtime?.tileSize ?? (largeLayerTiles ? COMPOSITE_TILE_SIZE : Math.max(layer.width, layer.height))
     const runtimeTileColumns = runtime ? Math.ceil(runtime.width / runtime.tileSize) : 0
     const fromTileX = largeLayerTiles ? Math.floor((layerLeft - layer.offsetX) / tileSize) : 0
@@ -190,7 +192,7 @@ const compositeLayerWithModeInto = (
   const opacity = layer.opacity
   const sourceWidth = right - left
   const sourceHeight = bottom - top
-  const directRgbaPixels = layer.format === 'rgba' && !lazyRuntimeRasterForSurface(layer)
+  const directRgbaPixels = layer.format === 'rgba' && !publishedRaster(layer) && !lazyRuntimeRasterForSurface(layer)
     ? layer.pixels
     : null
   const sourceRgba = layer.format === 'rgba' && !directRgbaPixels

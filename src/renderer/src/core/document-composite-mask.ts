@@ -5,7 +5,7 @@ import { hasEnabledLayerStyles } from './layer-styles'
 import { activeCelMasksByLayer, activeGroupMasksByGroup, buildCompositeStack } from './document-composite-plan'
 import { compositeBufferWithModeInto, compositeNormalLayers } from './document-composite-raster'
 import { layerIndexAt, maskCoverageFromColor, rasterContentBounds } from './document-model'
-import { readSurfacePackedLocal } from './runtime-raster'
+import { readSurfacePackedLocal, shareRasterSurface } from './runtime-raster'
 import { unpackColor } from './raster'
 import type { DocumentCompositeCache } from './document-composite-cache'
 
@@ -86,7 +86,7 @@ export const compositeLayerMaskLayers = (
     if (!layer.visible || layer.opacity <= 0) continue
     maskedPixels ??= new Uint8ClampedArray(width * height * 4)
     maskedPixels.fill(0)
-    const rawLayer = layer.opacity === 1 ? layer : { ...layer, opacity: 1 }
+    const rawLayer = layer.opacity === 1 ? layer : Object.assign(shareRasterSurface(layer), { opacity: 1 })
     compositeNormalLayers(document, [rawLayer], startX, startY, width, height, cache, revision, maskedPixels, dirtyRect)
     applyLayerMaskToPixels(maskedPixels, mask, startX, startY, width, height)
     compositeBufferWithModeInto(output, maskedPixels, layer.opacity, 'normal')

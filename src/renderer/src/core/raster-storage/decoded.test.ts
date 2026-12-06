@@ -1,13 +1,34 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { animationCelAt, cloneAnimationCelsForLayer, duplicateAnimationFrame, linkAnimationFrameCels, syncActiveAnimationLayer } from '../animation'
 import { decodeDocumentFileAsync } from '../document-files'
-import { createDocument, duplicateLayer } from '../document-model'
+import { createDocument, createLayerMask, duplicateLayer, readLayerMaskDisplayColorAt, readLayerVisibleColorAt } from '../document-model'
+import { renderLayerMaskThumbnailPixels } from '../animation-thumbnail'
+import { compositeDocument } from '../document-composite-region'
 import { encodeProject, encodeProjectSaveAsync } from '../project-format'
 import { withPackedRasterPointEdit } from '../raster-packed-edit'
 import { publishedRaster, tiledContentIdentity } from './surface'
 
 const flag = 'VITE_MOONSPRITE_TILED_RASTER'
 afterEach(() => vi.unstubAllEnvs())
+
+it('keeps the reopened mask and translucent source published during isolated display, thumbnail and composition', async () => {
+  vi.stubEnv(flag, '1')
+  const doc = createDocument('mask', 66, 1, 'rgba'), layer = doc.layers[0], cel = doc.animation!.cels[0]
+  layer.opacity = 0.5
+  withPackedRasterPointEdit(layer, e => { for (let x = 0; x < 66; x++) e.write(x, 0xff563412) })
+  const mask = createLayerMask(cel.id, 66, 1)
+  doc.animation!.layerMasks = [{ layerId: layer.id, frameId: cel.frameId, mask }]
+  const reopened = await decodeDocumentFileAsync(encodeProject(doc, { includePreview: false }), 'mask.moonsprite')
+  const live = reopened.animation!.layerMasks![0].mask, original = publishedRaster(live)!, source = publishedRaster(reopened.layers[0])!
+  withPackedRasterPointEdit(live, e => { e.write(63, 0xff606060); e.write(64, 0xff404040) })
+  const edited = publishedRaster(live)!
+  expect(original.read(64, 0)).toBe(0)
+  expect(readLayerMaskDisplayColorAt(live, 62, 0).r).toBe(255)
+  expect(readLayerVisibleColorAt(reopened, reopened.layers[0], 64, 0).a).toBe(64)
+  expect(renderLayerMaskThumbnailPixels(66, 1, 66, 1, live)[64 * 4]).toBe(64)
+  expect(Array.from(compositeDocument(reopened).slice(63 * 4, 65 * 4))).toEqual([18,52,86,48,18,52,86,32])
+  expect(publishedRaster(live)).toBe(edited); expect(publishedRaster(reopened.layers[0])).toBe(source)
+})
 
 it.each(['rgba', 'indexed'] as const)('opens %s linked frames and layers without binding the independent frame to their owner', async format => {
   vi.stubEnv(flag, '0')

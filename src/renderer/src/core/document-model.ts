@@ -139,7 +139,7 @@ export const getLayerMaskOwner = (document: SpriteDocument, mask: LayerMask): La
 
 export const readLayerMaskDisplayColorAt = (mask: LayerMask, x: number, y: number): RgbaColor => {
   const index = layerIndexAt(mask, x, y)
-  return index === null ? { r: 255, g: 255, b: 255, a: 255 } : layerMaskDisplayColor(readRgbaPixel(mask.pixels, index))
+  return index === null ? { r: 255, g: 255, b: 255, a: 255 } : layerMaskDisplayColor(unpackColor(readSurfacePackedLocal(mask, index % mask.width, Math.floor(index / mask.width))))
 }
 
 /** Renders a mask as an isolated white-backed grayscale surface for mask editing. */
@@ -1089,8 +1089,8 @@ export function readLayerVisibleColorAt(document: SpriteDocument, layer: RasterL
   if (!mask || mask.visible === false) return source
   const maskIndex = layerIndexAt(mask, x, y)
   if (maskIndex === null) return source
-  const maskOffset = maskIndex * 4
-  const coverage = mask.pixels[maskOffset + 3] === 0 ? 255 : mask.pixels[maskOffset]
+  const packed = readSurfacePackedLocal(mask, maskIndex % mask.width, Math.floor(maskIndex / mask.width))
+  const coverage = packed >>> 24 ? packed & 255 : 255
   return coverage === 255 ? source : { ...source, a: Math.round(source.a * coverage / 255) }
 }
 

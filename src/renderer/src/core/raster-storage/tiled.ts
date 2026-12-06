@@ -29,6 +29,15 @@ export class TiledRaster {
     if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || !Number.isSafeInteger(width * height)) throw new RangeError('Invalid raster dimensions')
     return new TiledRaster(width, height, format, new Map())
   }
+  /** Consume private tile buffers from the file decoder, never live document views. */
+  static takeDecodedTiles(width: number, height: number, format: RasterFormat, tiles: Array<[number, Uint32Array]>): TiledRaster {
+    const pages: Directory = new Map()
+    for (const [slot, pixels] of tiles) {
+      const key = Math.floor(slot / pageSize), page = pages.get(key) ?? new Map<number, Tile>()
+      page.set(slot, { id: version(), pixels }); pages.set(key, page)
+    }
+    return new TiledRaster(width, height, format, pages)
+  }
   #index(x: number, y: number) {
     if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x >= this.width || y < 0 || y >= this.height) throw new RangeError('Pixel outside raster')
     return Math.floor(y / tileSize) * Math.ceil(this.width / tileSize) + Math.floor(x / tileSize)

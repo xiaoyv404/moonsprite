@@ -7,6 +7,7 @@ import { beginPixelEdit } from '@/core/history'
 import { cachedRasterContentBounds, invalidateRasterContentBounds, rasterContentBounds } from '@/core/document-model'
 import { restoreDecodedRasterBounds } from '@/core/document-decode-metadata'
 import { rehydrateRuntimeRasterDocument } from '@/core/runtime-raster'
+import { installDecodedPublications } from '@/core/raster-storage/decoded'
 import { decodeProject, encodeProject } from '@/core/project-format'
 import { processDocumentDecodeRequest, type DecodeWorkerResponse } from './document-decode.worker'
 
@@ -29,11 +30,21 @@ describe('document opening first frame', () => {
     const responses: DecodeWorkerResponse[] = []
     let complete: (() => void) | undefined
     processDocumentDecodeRequest({ id: 1, data: bytes, filePath: 'large.moonsprite', locale: 'zh-CN', reportProgress: true },
-      (response, transfer) => { responses.push(structuredClone(response, { transfer })) },
+      (response, transfer) => {
+        const tiles = response.publications?.tiles.flat().map(([, words]) => words)
+        if (response.document && import.meta.env.VITE_MOONSPRITE_TILED_RASTER === '1') {
+          expect(tiles?.length).toBeGreaterThan(0)
+          for (const words of tiles!) expect(transfer).toContain(words.buffer)
+          expect(response.document.layers.every(l => !l.runtimeRaster && !l.pixels.length)).toBe(true)
+        }
+        responses.push(structuredClone(response, { transfer }))
+        for (const words of tiles ?? []) expect(words.byteLength).toBe(0)
+      },
       (work) => { complete = work })
     expect(responses.find((response) => response.document)?.initialCompositePending).toBe(true)
     const decoded = responses.find((response) => response.document)!
     rehydrateRuntimeRasterDocument(decoded.document!)
+    if (decoded.publications) installDecodedPublications(decoded.publications)
     restoreDecodedRasterBounds(decoded.document!, decoded.rasterBounds!)
     const layer = decoded.document!.layers[1]
     const cachedBounds = cachedRasterContentBounds(layer, decoded.document!.palette)

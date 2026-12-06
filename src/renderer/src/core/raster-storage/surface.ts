@@ -47,6 +47,7 @@ export function forgetTiledBinding(surface: AnimationCelSurface): void {
 export function initializeBlankTiledSurface(surface: AnimationCelSurface): void {
   bind(surface, fork(TiledRaster.empty(surface.width, surface.height, surface.format)))
 }
+export function bindDecodedPublication(surface: AnimationCelSurface, version: TiledRaster): void { bind(surface, fork(version)) }
 export function assignTiledStorage(target: AnimationCelSurface, source: AnimationCelSurface, copy: boolean): boolean {
   const owner = owners.get(source)
   if (!owner?.version) return false

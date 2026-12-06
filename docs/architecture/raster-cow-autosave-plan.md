@@ -269,6 +269,19 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 ### 8.2 已验证的迁移单元
 
+**重开工程后的 COW 复验（2026-12-06）：** `VITE_MOONSPRITE_TILED_RASTER=1` 下，普通图层的活动投影与当前规范 Cel、链接帧与源 Cel、同 `linkedContentId` 的对应帧共享可写入新版本的 owner。未链接的副本可以复用初始不可变瓦片，但独立发布更改。大工程由解码 Worker 先保留首帧合成快照，再用私有瓦片替换文档的普通栅格负载，通过 transfer list 发回；UI 只安装版本和别名。小工程及 Worker 传输失败后的本地解码使用同一绑定规则。单纯点编辑的历史回放也走瓦片写事务，避免撤销时索取可写 `pixels`。
+
+在下述稠密基线使用的正常 Tauri 编辑器、隔离 HOME 和 128×128 RGBA 工程中：`openPath → 渲染 → 跨界笔画 → 恢复保存 → 单瓦片笔画 → 恢复保存 → 撤销`，**7 个检查点活动图层和 Cel 均为 COW**。在生产 Worker 的 `postMessage` 处记录 `tiles`，两次保存各有一次清单；批次负载与复制插桩读数一致：
+
+| 恢复档 | 实传 ID（仅本次运行） | 上传字节 | 读回核对 |
+|---|---|---:|---|
+| 第一笔后 | 2、17、9 | 49,152 | 图层与 Cel 全图等于第一笔后的期望值 |
+| 第二笔后 | 23（唯一变化的瓦片） | 16,384 | 图层与 Cel 全图等于第二笔后的期望值 |
+
+恢复服务覆盖同一记录，故每次写入后分别从磁盘读回并保留归档字节。撤销第二笔后，编辑器全图回到第一笔；此时再独立解码两份保留的归档，分别核对图层和 Cel 各 16,384 个像素，全部一致。探针 `VITE_MOONSPRITE_TILED_RASTER=1 node "$E/reopen-cow-hQqgy1/run.mjs"` 使用隔离的 rasterbench debug binary；原始记录 `"$E/reopen-cow-hQqgy1/trial-mVQ6JO/result.json"`。程序驱动生产笔画，不计作真实输入等待或处理耗时。
+
+复验：`VITE_MOONSPRITE_TILED_RASTER=1 pnpm check:dev -- --risk=high src/renderer/src/core/{document-files.ts,history.ts,runtime-raster.ts,raster-storage/{decoded.ts,decoded.test.ts,surface.ts,tiled.ts,production-brush.test.ts},project-save-worker-transfer.test.ts} src/renderer/src/workers/{document-decode.worker.ts,document-decode.worker.test.ts} src/renderer/src/store/workspace-open-project.test.ts`。模块边界和 web 类型检查、5 文件 31 项通过。覆盖 RGBA/Indexed 的链接帧、跨层链接和独立副本对照、普通保存 baseline 复用、开关关闭、Worker 缓冲区实际移交及首帧合成。该桌面验收限普通图层与实心画笔；蒙版、特殊图层及混合区域历史仍需分别验证。
+
 **原生编辑器重开工程 → 绘画 → 恢复保存 → 撤销（2026-12-06）：** 隔离 HOME 的 Tauri/WKWebView 加载正常 `index.html`、`main.tsx` 和实际 CanvasStage，启用瓦片开关。128² RGBA 工程经 `writeBinaryAtomic` 写盘、工作区 `openPath` 打开；画布挂载后用生产 `processRasterStrokeMove` 输入文档坐标样本，`commitPixelEdit` 提交一条跨 x=64 的七像素铅笔线，`autosaveDirty` 保存，随后执行工作区 `undo`。绘画通过笔画处理入口驱动，不含 OS 输入路由或延迟测量。检查活动图层与源 Cel 两份全图：打开与源文件一致；绘画后和磁盘恢复档与独立构造的七像素修改一致；撤销恢复原始全图，再次读盘仍为撤销前的绘画版本。
 
 | 检查点 | 活动图层 / 源 Cel |

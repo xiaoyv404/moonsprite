@@ -7,6 +7,7 @@ import { browserRasterImageExtensions, decodeBrowserRasterImage } from './raster
 import { currentAppLocale } from './localization'
 import { registerInitialDocumentComposite, registerPendingInitialDocumentComposite } from './initial-document-composite'
 import { rehydrateRuntimeRasterDocument } from './runtime-raster'
+import { installDecodedPublications, packDecodedPublications, type DecodedPublications } from './raster-storage/decoded'
 import { restoreDecodedRasterBounds, type DecodedRasterBounds } from './document-decode-metadata'
 import { exportAnimationGif } from './gif'
 import { decodeGifAnimation } from './gif-import'
@@ -161,6 +162,7 @@ const decodeStructuredDocumentFile = (data: Uint8Array, filePath: string, onProg
       : suffix === 'psd'
         ? decodePsd(data, fileName.replace(/\.psd$/i, ''), onProgress)
       : decodePng(data, fileName.replace(/\.png$/i, ''))
+  if (isMoonSpriteProjectPath(filePath) && import.meta.env.VITE_MOONSPRITE_TILED_RASTER === '1') installDecodedPublications(packDecodedPublications(document))
   onProgress?.(1)
   document.filePath = isMoonSpriteProjectPath(filePath) && !backup ? filePath : null
   document.sourceFilePath = backup ? undefined : filePath
@@ -173,6 +175,7 @@ export function decodeDocumentFile(data: Uint8Array, filePath: string, onDropped
 }
 
 interface DecodeWorkerResponse {
+  publications?: DecodedPublications
   rasterBounds?: DecodedRasterBounds[]
   id: number
   document?: SpriteDocument
@@ -293,6 +296,7 @@ const ensureDecodeWorker = (): Worker => {
     if (event.data.document) {
       if (event.data.droppedTimelapseFrames) for (const report of event.data.droppedTimelapseFrames) request.onDroppedTimelapseFrames?.(report)
       rehydrateRuntimeRasterDocument(event.data.document)
+      if (event.data.publications) installDecodedPublications(event.data.publications)
       if (event.data.rasterBounds) restoreDecodedRasterBounds(event.data.document, event.data.rasterBounds)
       request.document = event.data.document
       request.initialCompositeFrameId = event.data.document.animation?.activeFrameId

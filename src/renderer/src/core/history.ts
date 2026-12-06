@@ -1,7 +1,7 @@
 import type { RasterLayer } from '@shared/types-layer'
 import type { SelectionRect } from '@shared/types-selection'
 import type { SpriteDocument } from '@shared/types-document'
-import { withPackedRasterEdit, type PackedRasterEdit } from './raster-packed-edit'
+import { withPackedRasterEdit, withPackedRasterPointEdit, type PackedRasterEdit } from './raster-packed-edit'
 import { animationLayerAtFrame, setAnimationLayerOffsetsAtFrame } from './animation'
 import { getLayer, getLayerMaskOwner, getLayerStorageOrigin, invalidateRasterContentBounds, isLayerMask, layerIndexAtStoragePoint, markLayerContentChanged, normalizeLayerPackedValue, readLayerPacked, writeLayerPacked } from './document-model'
 
@@ -644,6 +644,13 @@ export function commitPixelEdit(document: SpriteDocument, edit: PixelEdit, label
     const origin = getLayerStorageOrigin(layer)
     const undo = side === 'before', runs = undo ? runBefore : runAfter, points = undo ? before : after
     const normalizePoint = isLayerMask(layer) || layer.format === 'indexed' || document.colorMode === 'grayscale'
+    const replayPoints = (raster: Pick<PackedRasterEdit, 'write'>) => {
+      for (let i = 0; i < xs.length; i++) {
+        const index = layerIndexAtStoragePoint(layer, xs[i], ys[i])
+        if (index !== null) raster.write(index, normalizePoint ? normalizeLayerPackedValue(document, layer, points[i]) : points[i])
+      }
+    }
+    if (!runCount && !regionPatches.length) return withPackedRasterPointEdit(layer, replayPoints)
     withPackedRasterEdit(layer, raster => {
       for (let step = 0; step < runCount; step++) {
         const i = undo ? runCount - 1 - step : step
@@ -653,10 +660,7 @@ export function commitPixelEdit(document: SpriteDocument, edit: PixelEdit, label
         if (left < right) raster.fillRow(y * layer.width + left, right - left, normalizeLayerPackedValue(document, layer, runs[i]))
       }
       for (const patch of regionPatches) applyRegionPatch(layer, raster, patch, patch[side])
-      for (let i = 0; i < xs.length; i++) {
-        const index = layerIndexAtStoragePoint(layer, xs[i], ys[i])
-        if (index !== null) raster.write(index, normalizePoint ? normalizeLayerPackedValue(document, layer, points[i]) : points[i])
-      }
+      replayPoints(raster)
     })
   }
   const regionPatchBytes = regionPatches.reduce((sum, patch) => sum + patch.before.byteLength + patch.after.byteLength, 0)

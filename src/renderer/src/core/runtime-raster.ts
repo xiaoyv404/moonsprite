@@ -3,7 +3,8 @@ import type { RasterFormat, RuntimeRasterTiles } from '@shared/types-raster'
 import type { RasterLayer } from '@shared/types-layer'
 import type { SpriteDocument } from '@shared/types-document'
 import { beginRuntimeDiagnosticOperation, runtimeDiagnosticsActive } from './runtime-diagnostics'
-import { assignTiledStorage, forgetTiledBinding, publishedRaster, tiledContentIdentity } from './raster-storage/surface'
+import { assignTiledStorage, bindDecodedPublication, forgetTiledBinding, publishedRaster, tiledContentIdentity } from './raster-storage/surface'
+import type { TiledRaster } from './raster-storage/tiled'
 
 type RasterSurface = RasterLayer | AnimationCelSurface
 type RasterPixels = Uint8ClampedArray | Uint32Array
@@ -140,6 +141,11 @@ export const lazyRuntimeRasterForSurface = (surface: RasterSurface): RuntimeRast
 
 export const rasterStorageIdentity = (surface: RasterSurface): object => {
   return tiledContentIdentity(surface) ?? lazyRuntimeRasterForSurface(surface) ?? surface.pixels
+}
+
+export function installDecodedPublication(surface: RasterSurface, version: TiledRaster): void {
+  states.delete(surface)
+  bindDecodedPublication(surface, version)
 }
 
 export const surfacePixelsMaterialized = (surface: RasterSurface): boolean => {

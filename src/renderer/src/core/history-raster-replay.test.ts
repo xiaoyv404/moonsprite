@@ -1,6 +1,36 @@
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { createDocument, readLayerPacked, setLayerStorageOrigin } from './document-model'
-import { beginPixelEdit, commitPixelEdit, revertPixelEdit } from './history'
+import { beginPixelEdit, commitPixelEdit, getCommittedPixelChanges, revertPixelEdit } from './history'
+import { withPackedRasterPointEdit } from './raster-packed-edit'
+import { publishedRaster } from './raster-storage/surface'
+
+afterEach(() => vi.unstubAllEnvs())
+
+it.each(['rgba', 'indexed'] as const)('compacts %s points and replays the region across tile edges without losing old versions or untouched pixels', format => {
+  vi.stubEnv('VITE_MOONSPRITE_TILED_RASTER', '1')
+  const w = 70, h = 67, doc = createDocument('area', w, h, format), layer = doc.layers[0], cel = doc.animation!.cels[0].surface!
+  const base = new Uint32Array(w*h), after = base.slice(), hole = 64*w+64, outside = 1
+  base[hole] = after[hole] = format === 'indexed' ? 1 : 0xff123456
+  base[outside] = after[outside] = base[hole]
+  withPackedRasterPointEdit(layer, r => { r.write(hole, base[hole]); r.write(outside, base[outside]) })
+  const initial = publishedRaster(layer)!, edit = beginPixelEdit(layer.id)
+  withPackedRasterPointEdit(layer, r => {
+    for (let y=50; y<h; y++) for (let x=52; x<w; x++) {
+      const i=y*w+x
+      if (i===hole) continue
+      after[i] = format === 'indexed' ? 1+(i%2) : (0xff000000+i)
+      edit.before.set(i, base[i]); edit.after.set(i, after[i]); r.write(i, after[i])
+    }
+  })
+  const painted = publishedRaster(layer)!, entry = commitPixelEdit(doc, edit, 'area', true)!
+  expect(getCommittedPixelChanges(entry)?.regionPatches).toHaveLength(1)
+  expect(publishedRaster(layer)).toBe(painted)
+  for (const [replay, expected] of [[entry.undo, base], [entry.redo, after]] as const) {
+    replay(); const version = publishedRaster(layer)!
+    expect(publishedRaster(cel)).toBe(version); expect(version.readRegion(0, 0, w, h)).toEqual(expected)
+  }
+  expect(initial.readRegion(0, 0, w, h)).toEqual(base); expect(painted.readRegion(0, 0, w, h)).toEqual(after)
+})
 
 it('clips overlapping runs at a shifted storage origin, undoing last run first', () => {
   const doc = createDocument('runs', 5, 2, 'rgba'), layer = doc.layers[0]

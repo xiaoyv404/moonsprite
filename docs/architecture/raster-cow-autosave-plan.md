@@ -269,6 +269,12 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 ### 8.2 已验证的迁移单元
 
+**矩形历史补丁及游程回放（2026-12-06）：** 紧凑点集压缩成矩形补丁时只读目标区域，不索取可写 `pixels`。内存历史按原顺序回放游程、裁剪过的补丁行及独立点；在 COW owner 上一次回放只提交一次事务，行复制跨瓦片拆分，只为实际变化的瓦片创建草稿。RGBA/Indexed 定向测试显式断言点集已压缩成一个矩形补丁；跨右/下边缘瓦片的撤销及重做均保留矩形内未编辑像素、区域外像素以及此前持有的不可变版本。另覆盖变更存储原点后的游程重叠和区域裁剪。
+
+同一 Tauri 编辑器重开 128² RGBA 工程，用 17×17 方笔画出 23×17（391 像素、跨四瓦片）及 19×17（323 像素、位于单瓦片）的两个实心区域。每笔后恢复保存；再执行两次撤销、两次重做。10 个检查点图层及 Cel 均为 COW。首次实际上传 4 块 / 65,536 字节，暖轮仅传变化的 1 块 / 16,384 字节。两份独立读回的归档及每次回放后的图层、Cel 均与按坐标构造的全图期望一致。原始记录 `$E/region-history-DIpw07/trial-IMYXtt/result.json`；复验用隔离 debug binary 运行 `VITE_MOONSPRITE_TILED_RASTER=1 node "$E/region-history-DIpw07/run.mjs"`。生产笔画入口按文档坐标驱动，无输入延迟数据。
+
+`VITE_MOONSPRITE_TILED_RASTER=1 pnpm check:dev -- --risk=high src/renderer/src/core/{history.ts,raster-packed-edit.ts,history-raster-replay.test.ts,raster-packed-edit.test.ts,raster-storage/{tiled.ts,tiled.test.ts,production-brush.test.ts}}`：D3 模块边界、web 类型检查、4 文件 12 项通过。此批为内存历史；持久化字节补丁和蒙版的写入仍需独立验收。
+
 **重开工程后的 COW 复验（2026-12-06）：** `VITE_MOONSPRITE_TILED_RASTER=1` 下，普通图层的活动投影与当前规范 Cel、链接帧与源 Cel、同 `linkedContentId` 的对应帧共享可写入新版本的 owner。未链接的副本可以复用初始不可变瓦片，但独立发布更改。大工程由解码 Worker 先保留首帧合成快照，再用私有瓦片替换文档的普通栅格负载，通过 transfer list 发回；UI 只安装版本和别名。小工程及 Worker 传输失败后的本地解码使用同一绑定规则。单纯点编辑的历史回放也走瓦片写事务，避免撤销时索取可写 `pixels`。
 
 在下述稠密基线使用的正常 Tauri 编辑器、隔离 HOME 和 128×128 RGBA 工程中：`openPath → 渲染 → 跨界笔画 → 恢复保存 → 单瓦片笔画 → 恢复保存 → 撤销`，**7 个检查点活动图层和 Cel 均为 COW**。在生产 Worker 的 `postMessage` 处记录 `tiles`，两次保存各有一次清单；批次负载与复制插桩读数一致：

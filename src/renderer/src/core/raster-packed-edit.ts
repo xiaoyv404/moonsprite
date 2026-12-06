@@ -105,3 +105,19 @@ export function withPackedRasterPointEdit<T>(layer: AnimationCelSurface, action:
     write: (index, value) => draft.write(index % version.width, Math.floor(index / version.width), value)
   }), markRasterStorageContentChanged)
 }
+
+/** History row patches are normalized native-format pixels, unlike byte
+ * journal deltas. Publish the complete mixed replay in one transaction. */
+export function withRasterHistoryEdit<T>(layer: AnimationCelSurface, action: (edit: Pick<PackedRasterEdit, 'write' | 'fillRow' | 'copyRow'>) => T): T {
+  const version = publishedRaster(layer)
+  if (!version) return withPackedRasterEdit(layer, action)
+  const { width } = version
+  return editTiledSurface(layer, draft => action({
+    write: (index, value) => draft.write(index % width, Math.floor(index / width), value),
+    fillRow: (start, length, value) => draft.fillRow(start % width, Math.floor(start / width), Math.min(length, width - start % width), value),
+    copyRow: (start, pixels, offset, count) => {
+      const words = pixels.BYTES_PER_ELEMENT === 4 ? pixels as Uint32Array : new Uint32Array(pixels.buffer, pixels.byteOffset, pixels.byteLength / 4)
+      draft.copyRow(start % width, Math.floor(start / width), words, offset, count)
+    }
+  }), markRasterStorageContentChanged)
+}

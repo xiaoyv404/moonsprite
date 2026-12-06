@@ -13,6 +13,7 @@ export interface TileMutation {
   read(x: number, y: number): number
   write(x: number, y: number, packed: number): void
   fillRow(x: number, y: number, count: number, packed: number): void
+  copyRow(x: number, y: number, source: Uint32Array, offset: number, count: number): void
 }
 
 /** Immutable publication. Keeping the object keeps the exact version; no mutable
@@ -79,9 +80,10 @@ export class TiledRaster {
     const drafts = new Map<number, Uint32Array>()
     let open = true
     const check = () => { if (!open) throw new Error('Raster mutation closed') }
-    const fillRow = (x: number, y: number, count: number, value: number) => {
+    const writeRow = (x: number, y: number, count: number, value: number, source?: Uint32Array, offset = 0) => {
       check(); this.#index(x, y)
       if (!Number.isInteger(count) || count < 0 || count > this.width - x) throw new RangeError('Run outside row')
+      if (source && (!Number.isInteger(offset) || offset < 0 || count > source.length - offset)) throw new RangeError('Patch outside source')
       value >>>= 0
       while (count > 0) {
         const i = this.#index(x, y), width = this.#stride(x), n = Math.min(count, width - x % tileSize)
@@ -90,20 +92,22 @@ export class TiledRaster {
         if (!draft) {
           const original = this.#tile(i)?.pixels
           let j = 0
-          while (j < n && (original?.[from + j] ?? 0) === value) j++
+          while (j < n && (original?.[from + j] ?? 0) === (source ? source[offset + j] : value)) j++
           if (j < n) {
             draft = original?.slice() ?? new Uint32Array(width * Math.min(tileSize, this.height - (y - y % tileSize)))
             drafts.set(i, draft)
           }
         }
-        draft?.fill(value, from, from + n)
-        x += n; count -= n
+        if (draft && source) draft.set(source.subarray(offset, offset + n), from)
+        else draft?.fill(value, from, from + n)
+        x += n; offset += n; count -= n
       }
     }
     try {
       const result: unknown = action({
         read: (x, y) => { check(); return drafts.get(this.#index(x,y))?.[(y % tileSize) * this.#stride(x) + x % tileSize] ?? this.read(x,y) },
-        write: (x, y, value) => fillRow(x, y, 1, value), fillRow
+        write: (x, y, value) => writeRow(x, y, 1, value), fillRow: writeRow,
+        copyRow: (x, y, source, offset, count) => writeRow(x, y, count, 0, source, offset)
       })
       if (result && typeof (result as PromiseLike<unknown>).then === 'function') throw new Error('Raster mutations must be synchronous')
     } finally { open = false }

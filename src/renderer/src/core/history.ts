@@ -1,7 +1,8 @@
 import type { RasterLayer } from '@shared/types-layer'
 import type { SelectionRect } from '@shared/types-selection'
 import type { SpriteDocument } from '@shared/types-document'
-import { withPackedRasterEdit, withPackedRasterPointEdit, type PackedRasterEdit } from './raster-packed-edit'
+import { withRasterHistoryEdit, type PackedRasterEdit } from './raster-packed-edit'
+import { readSurfacePackedRegion } from './runtime-raster'
 import { animationLayerAtFrame, setAnimationLayerOffsetsAtFrame } from './animation'
 import { getLayer, getLayerMaskOwner, getLayerStorageOrigin, invalidateRasterContentBounds, isLayerMask, layerIndexAtStoragePoint, markLayerContentChanged, normalizeLayerPackedValue, readLayerPacked, writeLayerPacked } from './document-model'
 
@@ -403,20 +404,8 @@ const copyLayerRegion = (layer: RasterLayer, x: number, y: number, width: number
   const localX = x - origin.x
   const localY = y - origin.y
   if (localX < 0 || localY < 0 || localX + width > layer.width || localY + height > layer.height) return null
-  if (layer.format === 'indexed') {
-    const pixels = new Uint32Array(width * height)
-    for (let row = 0; row < height; row += 1) {
-      const source = (localY + row) * layer.width + localX
-      pixels.set(layer.pixels.subarray(source, source + width), row * width)
-    }
-    return pixels
-  }
-  const pixels = new Uint8ClampedArray(width * height * 4)
-  for (let row = 0; row < height; row += 1) {
-    const source = ((localY + row) * layer.width + localX) * 4
-    pixels.set(layer.pixels.subarray(source, source + width * 4), row * width * 4)
-  }
-  return pixels
+  const words = readSurfacePackedRegion(layer, localX, localY, width, height)
+  return layer.format === 'indexed' ? words : new Uint8ClampedArray(words.buffer)
 }
 
 const regionPatchFromPoints = (layer: RasterLayer, xs: Int32Array, ys: Int32Array, before: Uint32Array, after: Uint32Array): CommittedPixelRegionPatch | null => {
@@ -461,7 +450,7 @@ const regionPatchFromDenseEdit = (layer: RasterLayer, dense: PixelEditDenseRegio
   return { format: layer.format, x: dense.x, y: dense.y, width: dense.width, height: dense.height, before, after }
 }
 
-const applyRegionPatch = (layer: RasterLayer, raster: PackedRasterEdit, patch: CommittedPixelRegionPatch, pixels: RegionPatchPixels): void => {
+const applyRegionPatch = (layer: RasterLayer, raster: Pick<PackedRasterEdit, 'copyRow'>, patch: CommittedPixelRegionPatch, pixels: RegionPatchPixels): void => {
   if (layer.format !== patch.format) return
   const origin = getLayerStorageOrigin(layer)
   const localX = patch.x - origin.x
@@ -650,8 +639,7 @@ export function commitPixelEdit(document: SpriteDocument, edit: PixelEdit, label
         if (index !== null) raster.write(index, normalizePoint ? normalizeLayerPackedValue(document, layer, points[i]) : points[i])
       }
     }
-    if (!runCount && !regionPatches.length) return withPackedRasterPointEdit(layer, replayPoints)
-    withPackedRasterEdit(layer, raster => {
+    withRasterHistoryEdit(layer, raster => {
       for (let step = 0; step < runCount; step++) {
         const i = undo ? runCount - 1 - step : step
         const x = runXs[i] - origin.x, y = runYs[i] - origin.y
@@ -702,7 +690,7 @@ export function revertPixelEdit(document: SpriteDocument, edit: PixelEdit | null
   const layer = !maskTarget && edit.frameId && document.animation?.activeFrameId !== edit.frameId
     ? animationLayerAtFrame(document, edit.layerId, edit.frameId) ?? getLayer(document, edit.layerId)
     : getLayer(document, edit.layerId)
-  withPackedRasterEdit(layer, raster => {
+  withRasterHistoryEdit(layer, raster => {
     const normalize = (value: number) => normalizeLayerPackedValue(document, layer, value)
     for (let offset = (edit.runs?.length ?? 0) - 1; offset >= 0; offset--) {
       const run = edit.runs![offset]

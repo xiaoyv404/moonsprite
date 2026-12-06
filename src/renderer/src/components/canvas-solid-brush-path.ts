@@ -1,4 +1,5 @@
-import type { BrushShape } from '@shared/types-brush'
+import type { BrushShape, BrushTexture } from '@shared/types-brush'
+import { brushTextureContains } from '@/core/tools-pixel-edit'
 import type { RgbaColor } from '@shared/types-color'
 import type { SelectionMask } from '@shared/types-selection'
 import { selectionContains } from '@/core/selection'
@@ -37,6 +38,22 @@ export function solidBrushPathSpans(centers: readonly { x: number; y: number }[]
     merged.push({ y, left, right })
   }
   return merged
+}
+
+/** Built-in document-aligned textures can be applied once to the union instead of to every stamp. */
+export function textureBrushPathSpans(spans: Span[], texture: BrushTexture, scale: number): Span[] {
+  if (texture === 'solid') return spans
+  const result: Span[] = []
+  for (const span of spans) {
+    let left = span.left
+    for (let x = left; x <= span.right; x++) {
+      if (brushTextureContains(texture, x, span.y, scale)) continue
+      if (x > left) result.push({ y: span.y, left, right: x - 1 })
+      left = x + 1
+    }
+    if (left <= span.right) result.push({ y: span.y, left, right: span.right })
+  }
+  return result
 }
 
 /** Same-color runs keep long, wide previews from allocating a path per pixel. */

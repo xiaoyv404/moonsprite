@@ -571,6 +571,7 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     previewPointKey,
     fillPreviewPixelRects,
     drawOpaqueShapeRows,
+    uniformLinePaint,
     drawPreviewPixel
   } = createCanvasPreviewPixels(pixelPorts)
   const { pendingTilesetTilePreview, queueTilesetTilePreview, drawTilemapEditPreviewTiles } = createCanvasTilePreview({
@@ -633,6 +634,7 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     symmetryCenter,
     activeLayer,
     previewColorAt,
+    uniformLinePaint,
     previewLayerColorAt,
     drawTilemapEditPreviewTiles,
     queueTilesetTilePreview,

@@ -301,6 +301,19 @@ WebContent 下降 177.3 MiB，大于已计数的 64 MiB LRU；两个窗口之间
 
 证据与复验：`D="$E/dense-life-owners-RGmEQP"; VITE_MOONSPRITE_TILED_RASTER=1 node "$D/run.mjs"`（隔离 debug binary）；`python3 "$D/report.py" "$D/evidence-yC3VGW"`。`observe.mjs` 仅供探针注入；`cycle-*.json` 有每轮任务/缓存与周期末弱引用记录，`late-idle.json`、`retired.json`、`memory.jsonl` 保留两个空闲窗口的依据。12,030 次进程采样；终止后的采样结束才独立解码归档，`verified.json` 的 6 份档案均通过 20,971,520 像素核对。
 
+**等时空闲对照（2026-12-06）：** 复用终止组的文件（SHA-256 `ac751ac304f7369ecfcc3f82af44747dd5a7c4d7c788038b9d058b06e71d129c`）、观察器、隔离 Tauri 编辑器和 6 个周期 × 12 次恢复保存。新组在第 60 秒只查询空闲编码 Worker，保持它运行至 120 秒。两组都在末次 `waitForDocumentCloseTasks` 完成的时间戳上对齐，从原始进程样本重算 `[58,60)` 和 `[118,120)` 秒的中位数；不使用略晚于窗口的消息到达时间作为锚点。单位 MiB，合计先在同一时点求和再取中位数。
+
+| Worker 策略 | 关闭后窗口 | 宿主 | WebContent | GPU | Networking | 合计 | 样本数 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 保持运行 | 58–60 秒 | 30.9 | 543.5 | 25.8 | 10.6 | 610.8 | 69 |
+| 保持运行 | 118–120 秒 | 30.9 | 547.1 | 25.5 | 10.7 | 614.1 | 70 |
+| 60 秒后终止 | 58–60 秒 | 33.3 | 621.9 | 24.9 | 11.4 | 691.5 | 70 |
+| 60 秒后终止 | 118–120 秒 | 33.3 | 444.6 | 21.3 | 11.4 | 510.6 | 70 |
+
+两组 60 秒起点不同，比较各自的变化：WebContent 保持组 **+3.6 MiB**、终止组 **−177.3 MiB**。保持组两个检查点均为 4,096 块、64 MiB，Worker 任务/固定引用/UI 待完成编码均为 0。两组在两个检查点能解引用的对象数完全相同：文档 1/6、会话 1/6、图层及最终版本各 20/120、恢复快照 0/72。每组仅一次独立启动；相同等待时间没有在保持组重现下降，支持 Worker 退出与这一轮的内存回落有关。不能据此把降幅都算作瓦片缓存，也未定位 UI 文档的强引用链或证明长期稳定性。下一步针对这组 UI 对象采集宿主堆的引用路径。
+
+证据：`D="$E/dense-life-keep-GlFQny"`，复跑 `VITE_MOONSPRITE_TILED_RASTER=1 node "$D/run.mjs"`（隔离 binary）。`python3 "$D/compare.py" "$D/evidence-ypxJJ1" "$E/dense-life-owners-RGmEQP/evidence-yC3VGW"` 同时核对工程哈希、两窗口内进程样本、Worker 状态及两组归档验证结果。新组全程 9,692 次采样；120 秒采样后才解码 6 份周期末恢复档，每份 20,971,520 像素全部匹配。
+
 ### 8.1 生产写入与别名审计（第一批）
 
 以下按**最终写到哪份存储**分类。`markLayerContentChanged` 经 `detachRuntimeRaster` 展开/解绑稀疏元数据、增加内容版本，但返回的仍是原像素视图；它并不复制或撤销此前发出的 TypedArray。只修改这个函数不能实现 COW。

@@ -267,6 +267,25 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 复验：使用前述 rasterbench debug binary，`D="$E/dense-life-control-0Fe5np"; VITE_MOONSPRITE_TILED_RASTER=1 node "$D/run.mjs"`，随后 `python3 "$D/report.py" "$D/<新 evidence 目录>"`。A 的探针及证据在 `$E/dense-life-v954Hi/evidence-NyBlHW`（探针脚本在上一级）；B 在 `$D/evidence-2vVB1h`。`cycle-*.json` 是各轮时标、修订及上传数；`memory.jsonl` 是原始 `ri_phys_footprint`；`summary.json` 给出逐进程峰值和空闲中位数，B 另有 `late-idle.json`、`verified.json`。A/B 采得 6,832 / 8,585 个样本，间隔中位均 32.0 ms，最大 39.8 / 38.0 ms。两组均不涉及真实输入延迟。
 
+**零恢复写入对照及诊断回退修复（2026-12-06）：** 在独立 HOME 复用 B 组的同一工程文件（SHA-256 `ac751ac304f7369ecfcc3f82af44747dd5a7c4d7c788038b9d058b06e71d129c`）。启动编辑器前关闭恢复偏好，取消显式保存；原生 `writeRecovery` 的桥接包装仍转发并累计调用/成功次数，另计 Worker 上传和最终磁盘恢复列表。按 B 组每周期打开后的实测时标执行 12 个相同点编辑并关闭。首个完整无保存对照中 72 次编辑、0 次恢复写入；60 秒占用 477.4 MiB，但每次关闭前 20 层均已退回稠密存储。另一次短探针记录首次回退栈：`renderCanvasFrame → recordRuntimeDiagnostic → currentContext → runtimeRasterResidentBytes → pixels`。诊断自身改变了被测对象。
+
+修复后，内存诊断按发布版本去重枚举、按瓦片 ID 去重计字节，不复制像素；别名和分叉后仍共享的瓦片只计一次。用修复版各运行一次零保存和正常保存。零保存组每笔的提交时标与旧 B 组计划偏差最多 7 ms，关闭请求最多 5 ms；`verified.json` 原始计数为 `{"done":true,"attempts":0,"writes":0,"wire":0,"records":0}`。保存组按实际保存用时推进，72 次写入成功，6 份周期末档案延至所有空闲采样后解码，每档 20,971,520 个像素全部匹配。两组每次关闭前 20 层均保持 COW。
+
+| 关闭后空闲窗口 | 无保存：宿主 / WebContent / GPU / Networking | 无保存合计 | 保存：宿主 / WebContent / GPU / Networking | 保存合计 |
+|---|---|---:|---|---:|
+| 首次打开前 | 29.6 / 148.6 / 17.1 / 11.7 | 207.0 | 29.4 / 126.3 / 17.5 / 11.5 | 184.6 |
+| 周期 1，6–8 秒 | 29.8 / 210.0 / 20.8 / 9.9 | 270.5 | 30.0 / 202.2 / 25.0 / 9.6 | 267.0 |
+| 周期 2 | 29.9 / 355.1 / 22.0 / 9.9 | 416.9 | 30.3 / 240.0 / 22.1 / 10.4 | 302.8 |
+| 周期 3 | 30.1 / 336.6 / 22.6 / 10.4 | 399.7 | 30.3 / 279.0 / 21.9 / 10.4 | 341.7 |
+| 周期 4 | 30.1 / 233.6 / 22.7 / 10.3 | 296.7 | 30.4 / 418.4 / 24.6 / 10.4 | 483.8 |
+| 周期 5 | 28.9 / 225.9 / 21.6 / 10.3 | 286.8 | 30.4 / 373.2 / 24.4 / 10.4 | 438.4 |
+| 周期 6 | 28.9 / 231.8 / 20.6 / 10.3 | 291.7 | 29.6 / 434.4 / 24.1 / 10.5 | 498.4 |
+| 周期 6，58–60 秒 | 27.6 / 232.2 / 20.5 / 10.3 | 290.6 | 29.6 / 459.4 / 23.6 / 10.4 | 523.0 |
+
+单位为 MiB，同步采样合计再取中位数。无保存也比自身基线高 83.6 MiB；保存组高 338.4 MiB。末次空闲两组相差 232.4 MiB，其中 WebContent 相差 227.2 MiB。后 3 个周期保存组占用较高，前 3 个周期则没有这个规律。此结果表明留存不只来自恢复保存，且执行恢复保存的这次运行出现额外留存；差值不能解释为某个缓存的大小或证明泄漏。下一步在 Worker 内记录任务结束/文档关闭时的 LRU 字节及在途任务，并对照关闭后的对象可达性。
+
+复算：`D="$E/dense-life-nosave-Nr1KOc"; python3 "$D/report.py" "$D/evidence-1v7Rp8"`；保存组用 `$E/dense-life-fixed-save-ZwibOd/evidence-khhcvV` 及其上一级的 `report.py`。复跑各用 `VITE_MOONSPRITE_TILED_RASTER=1 node "$D/run.mjs"` 和前述隔离 binary。无保存组 7,984 个样本，间隔中位 32.3 ms；保存组 7,922 个样本，中位 29.0 ms。修复前无保存数据 `$D/evidence-jzrqkd`，诊断回退栈 `$D/escape/trial.log`。`VITE_MOONSPRITE_TILED_RASTER=1 pnpm check:dev -- --risk=high src/renderer/src/core/runtime-raster{.ts,.test.ts}`：模块边界、Web 类型检查及 9 项测试通过。测试包括无副作用的瓦片去重与边缘瓦片计量。
+
 ### 8.1 生产写入与别名审计（第一批）
 
 以下按**最终写到哪份存储**分类。`markLayerContentChanged` 经 `detachRuntimeRaster` 展开/解绑稀疏元数据、增加内容版本，但返回的仍是原像素视图；它并不复制或撤销此前发出的 TypedArray。只修改这个函数不能实现 COW。

@@ -501,8 +501,19 @@ export const prepareRuntimeRasterMetadata = (document: SpriteDocument): void => 
 
 export const runtimeRasterResidentBytes = (document: SpriteDocument): number => {
   const identities = new Set<object>()
+  const tiles = new Set<number>()
   let bytes = 0
   const collect = (surface: RasterSurface): void => {
+    const version = publishedRaster(surface)
+    if (version) {
+      if (identities.has(version)) return
+      identities.add(version)
+      for (const tile of version.tiles()) if (!tiles.has(tile.id)) {
+        tiles.add(tile.id)
+        bytes += tile.byteLength
+      }
+      return
+    }
     const runtime = runtimeRasterForSurface(surface)
     if (runtime && !materializedByRuntime.has(runtime)) {
       if (identities.has(runtime)) return
@@ -517,5 +528,7 @@ export const runtimeRasterResidentBytes = (document: SpriteDocument): number => 
   }
   for (const layer of document.layers) collect(layer)
   for (const cel of document.animation?.cels ?? []) if (cel.surface) collect(cel.surface)
+  for (const entry of document.animation?.layerMasks ?? []) collect(entry.mask)
+  for (const entry of document.animation?.groupMasks ?? []) collect(entry.mask)
   return bytes
 }

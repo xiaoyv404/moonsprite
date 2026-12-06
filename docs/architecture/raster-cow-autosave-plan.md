@@ -269,6 +269,15 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 ### 8.2 已验证的迁移单元
 
+**原生编辑器重开工程 → 绘画 → 恢复保存 → 撤销（2026-12-06）：** 隔离 HOME 的 Tauri/WKWebView 加载正常 `index.html`、`main.tsx` 和实际 CanvasStage，启用瓦片开关。128² RGBA 工程经 `writeBinaryAtomic` 写盘、工作区 `openPath` 打开；画布挂载后用生产 `processRasterStrokeMove` 输入文档坐标样本，`commitPixelEdit` 提交一条跨 x=64 的七像素铅笔线，`autosaveDirty` 保存，随后执行工作区 `undo`。绘画通过笔画处理入口驱动，不含 OS 输入路由或延迟测量。检查活动图层与源 Cel 两份全图：打开与源文件一致；绘画后和磁盘恢复档与独立构造的七像素修改一致；撤销恢复原始全图，再次读盘仍为撤销前的绘画版本。
+
+| 检查点 | 活动图层 / 源 Cel |
+|---|---|
+| `openPath` 返回、画布渲染后 | 旧惰性 `runtimeRaster` / 同左 |
+| 笔画提交后、恢复写入后、撤销后 | 稠密 / 稠密 |
+
+诊断：1 条历史、0 次 `tile-manifest`、1 次复制 65,536 字节。此路径并非先获得 COW 再丢失版本，而是工程解码没有建立可发布的 COW owner，首次编辑后沿用稠密路径；新建瓦片工程的性能结果不能套用。首次运行还发现正常页面的 `connect-src` 缺少 WKWebView 本地 `ipc://localhost`，二进制写入报 `Binary file data is required.`。为编辑器补齐精确的本地 IPC 地址后完成上述读写。探针与原始结果：前述 `$E/reopen-editor-trial/{run.mjs,page.mjs,trial-EzRp5Z/result.json}`；拦截证据 `trial-qABFRo/result.json`。下一步优先迁移解码后的 Cel/活动投影，并在相同编辑器路径上检查画笔提交、撤销和渲染前后是否仍持有瓦片版本。
+
 **恢复快照的 Worker 增量传输：** 生产客户端对已捕获的文档发送 `begin`（元数据、逻辑 owner 的槽位与瓦片版本清单），Worker 按本实例的缓存回复 `missing`。UI 让出执行权后复制缺失瓦片，以 transfer list 发送独立副本；每批上限 1 MiB，处理一个瓦片后检查 2 ms 预算，匹配序号的 ACK 到达才开始下一批。Worker 用 64 MiB LRU 跨请求复用数据；执行中的请求保留固定引用，即使发生淘汰，完整请求仍可提交。`commit` 才重建编码用的栅格并写出完整归档。普通保存沿用原协议。混合快照中的非瓦片资产仍随 `begin` 克隆。
 
 **消息与文件证据：** `project-save-worker-transfer.test.ts` 使用 MessageChannel 的实际 transfer list、生产客户端和 Worker 处理器，验证 `begin → missing → (tiles → ack)* → commit → result`。RGBA、Indexed 各在 4097×64 图层连续保存两份快照。首次各传 65 个瓦片、1,048,832 字节（必须多批）；仅修改最右侧一个像素，第二次缺失和上传的 ID 均恰好为更改后的瓦片 ID，1 批、256 字节（1×64 边缘瓦片）。两次 `begin` 中图层和活动 Cel 均为零像素字节。两份文件各自独立读回，图层与 Cel 全图逐像素一致。此处计数仅为瓦片负载，不含清单和文件大小。`project-tile-cache.test.ts` 另验证淘汰后在途快照仍可提交、缓存重置后重新报缺、缺失数据不能提交。报告汇总每批复制耗时/字节，同一帧只计一次；2 ms 是调度预算，桌面帧及输入延迟仍待同条件复测。

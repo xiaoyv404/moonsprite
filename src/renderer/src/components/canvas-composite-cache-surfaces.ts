@@ -34,6 +34,7 @@ export interface CompositeSurface {
 }
 
 export interface CompositeRegionSurface extends CompositeSurface {
+  placement?: import('./canvas-region-placement').RegionPlacement
   x: number
   y: number
   width: number

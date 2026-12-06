@@ -54,6 +54,7 @@ import { createCompositeSurfaceBudget, rememberCompositeSurface, resetCompositeS
 import { CanvasCompositeBlitter } from './canvas-composite-cache-blitter'
 import { CanvasAlignedViewCache } from './canvas-aligned-view-cache'
 import { compositeRegionWindow } from './canvas-composite-region-window'
+import { plainRegionPlacement, shiftPlacementRegion } from './canvas-region-placement'
 import { CanvasMovePreviewRenderer } from './canvas-composite-cache-move'
 import { CanvasSelectionPreviewRenderer } from './canvas-composite-cache-selection'
 import { CanvasLayerPropertyPreview } from './canvas-layer-property-preview'
@@ -444,7 +445,9 @@ export class CanvasCompositeCache {
         imageSmoothingEnabled,
         isolatedLayerMask,
         fastViewPreview,
-        animationPlayback
+        animationPlayback,
+        true,
+        movingLayerIds
       )
     } finally {
       context.restore()
@@ -708,7 +711,8 @@ export class CanvasCompositeCache {
     isolatedLayerMask?: LayerMask,
     _fastViewPreview = false,
     animationPlayback = false,
-    render = true
+    render = true,
+    movingLayerIds?: readonly string[]
   ): CompositeRegionSurface | null {
     const patchMergeLimit = this.liveRasterEdit ? 0 : compositePatchMergeLimit(document)
     const patchWasteRatio = this.liveRasterEdit ? 1 : 3
@@ -720,6 +724,9 @@ export class CanvasCompositeCache {
     const liveKey = `${document.id}:${frameId}`
     const livePreviewAlreadyPainted = !isolatedLayerMask && this.livePreviewPending.has(liveKey) && this.livePreviewCommitRevisions.get(liveKey) === contentRevision
     const sameGeometry = region && region.x === x && region.y === y && region.width === width && region.height === height
+    const placement = !isolatedLayerMask && !view.relativeLuminance && !animationPlayback && (view.tileRepeatMode ?? 'off') === 'off' ? plainRegionPlacement(document) : undefined
+    const movingPlainRegion = placement && movingLayerIds?.length === 1 && movingLayerIds[0] === placement.id
+    const canShift = movingPlainRegion && sameGeometry && region?.revision === contentRevision && !sourceDirtyRect && this.placementDirtyHints.has(frameId)
     if (!sameGeometry) {
       const animationSurface = animationFastPath && !isolatedLayerMask && !view.relativeLuminance ? this.createAnimationCompositeCanvas(document, contentRevision, x, y, width, height) : null
       const canvas = animationSurface ?? new OffscreenCanvas(width, height)
@@ -759,7 +766,10 @@ export class CanvasCompositeCache {
       const dirtyRects = mergeOverlappingRects(this.dirtyRects.get(frameId) ?? [], patchMergeLimit, patchWasteRatio)
         .map((rect) => intersectRect(rect, visibleRect))
         .filter((rect): rect is SelectionRect => Boolean(rect))
-      const activeRects = dirtyRects
+      // A small/sparse footprint is cheaper to patch directly. For large
+      // placement damage, reuse the already-budgeted region instead.
+      const activeRects = (canShift && dirtyRects.some(r => r.width * r.height >= width * height / 2)
+        ? shiftPlacementRegion(region, placement) : null) ?? dirtyRects
       if (activeRects.length > 0) this.invalidateSurfaceBitmap(region)
       recordCanvasStage('canvas.cache-invalidation', invalidationStartedAt, {
         dirtyRects: activeRects.length,
@@ -787,7 +797,8 @@ export class CanvasCompositeCache {
       this.clearLivePreview(document, frameId)
     }
     if (!region) return null
-    if (!livePreviewAlreadyPainted) this.scheduleSurfaceBitmap(region)
+    region.placement = placement
+    if (!livePreviewAlreadyPainted && !movingPlainRegion) this.scheduleSurfaceBitmap(region)
     if (render) {
       const axisAlignedView = Math.abs(view.rotation) < 0.000001 && !view.mirrored && !view.mirroredVertical
       if (axisAlignedView && this.blitter.requiresAlignedPixelBlit(view.zoom) && !imageSmoothingEnabled) {

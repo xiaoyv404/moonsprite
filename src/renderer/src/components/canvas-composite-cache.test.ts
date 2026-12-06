@@ -52,6 +52,16 @@ class MockOffscreenCanvas {
       }
     }),
     drawImage: vi.fn((source: unknown, ...args: number[]) => {
+      if (source === this && this.context.globalCompositeOperation === 'copy' && args.length === 2) {
+        const [dx, dy] = args, before = this.pixels.slice()
+        this.pixels.fill(0)
+        for (let y = 0; y < this.height; y++) for (let x = 0; x < this.width; x++) {
+          if (x + dx < 0 || x + dx >= this.width || y + dy < 0 || y + dy >= this.height) continue
+          const start = (y * this.width + x) * 4
+          this.pixels.set(before.subarray(start, start + 4), ((y + dy) * this.width + x + dx) * 4)
+        }
+        return
+      }
       if (!(source instanceof MockOffscreenCanvas) || args.length < 8) return
       const [sx, sy, sw, sh, dx, dy, dw, dh] = args
       for (let y = 0; y < Math.ceil(dh); y += 1) for (let x = 0; x < Math.ceil(dw); x += 1) {
@@ -150,6 +160,28 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('CanvasCompositeCache', () => {
+  it('repairs just exposed bands on over-budget layer drags and matches committed RGBA after reversing or editing', () => {
+    const doc = createDocument('translated crop', 80, 60, 'rgba'), l = doc.layers[0]
+    for (let i = 0; i < l.width * l.height; i++) l.pixels.set([i % 233, 17, 91, [255, 80, 0][i % 3]], i * 4)
+    const cache = new CanvasCompositeCache(1), context = makeContext(), frameId = doc.animation!.activeFrameId
+    const opts = { fromX: 4, fromY: 3, toX: 68, toY: 51, view: view({ zoom: 0.125 }), imageSmoothingEnabled: true }
+    draw(cache, doc, context, opts)
+    const surface = context.drawImage.mock.lastCall![0] as MockOffscreenCanvas
+    for (const [dx, dy, edit] of [[2, -3, 0], [-2, 3, 0], [1, 0, 1]]) {
+      l.offsetX += dx; l.offsetY += dy
+      if (edit) {
+        writeLayerColor(doc, l, 10 * l.width + 10, { r: 29, g: 51, b: 11, a: 99 })
+        cache.invalidateDocumentRect({ x: 11, y: 10, width: 1, height: 1 }, doc, frameId, [l.id])
+      }
+      cache.invalidateDocumentPlacementRect({ x: 0, y: 0, width: 80, height: 60 }, doc, frameId, [l.id])
+      surface.context.putImageData.mockClear()
+      draw(cache, doc, context, { ...opts, movingLayerIds: [l.id] })
+      const uploaded = surface.context.putImageData.mock.calls.reduce((n, [img]) => n + img.width * img.height, 0)
+      expect(uploaded).toBe(edit ? 64 * 48 : 64 * 48 - (64 - Math.abs(dx)) * (48 - Math.abs(dy)))
+      expect(surface.pixels).toEqual(compositeRegion(doc, 4, 3, 64, 48))
+      cache.consumePreviewInvalidation(frameId)
+    }
+  })
   it.each([true, false])('presents every rapid diagonal stroke pixel before pointer-up (full surface: %s)', fullSurface => {
     const document = createDocument('rapid diagonal live pixels', 256, 256, 'rgba', false)
     const paint = document.layers[0], bottom = createLayer('complex backdrop', 256, 256, 'rgba')

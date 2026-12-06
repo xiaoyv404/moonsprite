@@ -314,6 +314,12 @@ WebContent 下降 177.3 MiB，大于已计数的 64 MiB LRU；两个窗口之间
 
 证据：`D="$E/dense-life-keep-GlFQny"`，复跑 `VITE_MOONSPRITE_TILED_RASTER=1 node "$D/run.mjs"`（隔离 binary）。`python3 "$D/compare.py" "$D/evidence-ypxJJ1" "$E/dense-life-owners-RGmEQP/evidence-yC3VGW"` 同时核对工程哈希、两窗口内进程样本、Worker 状态及两组归档验证结果。新组全程 9,692 次采样；120 秒采样后才解码 6 份周期末恢复档，每份 20,971,520 像素全部匹配。
 
+**关闭后 WebContent 堆快照（2026-12-06）：已找到 GC 根到最后一个关闭会话和文档的强引用路径。** 保持 Worker 的 6 周期 / 72 次写入流程中，为每次关闭的会话和文档各增加一个唯一的、不可枚举的标记属性，属性值是无回指的空对象；探针仍只用 WeakRef 追踪会话和文档。第 6 次关闭后空闲 120 秒、记录完弱引用并退出当前 JS 任务，才由隔离宿主打开该编辑器 WKWebView 的本地 Web Inspector，调用页面目标的 `Heap.snapshot`。原始 Inspector v3 快照 12,583,771 字节，208,619 个节点、553,540 条边。`paths.py` 按标记**属性的源节点**识别目标，从根 0 广度优先搜索，跳过 Weak 类和 FinalizationRegistry 的出边。阳性对照成功还原 `<root> → Window → benchPositiveRoot`；图中仅有第六周期的两个关闭标记。
+
+该快照最短路径（省略中间几个无名词法环境）：`<root> → Function → … → onOpenShortcuts → 词法环境.returnFloatingDocumentToTabs → Function 的词法环境.workspace → sessions → [0] → document`。`workspace` 是节点 22087，`sessions` 数组 22092，第六次关闭的会话 22117，文档 24733。关闭任务已完成，当前 store 的 sessions 中已无该会话；链上持有的是 **UI 回调所捕获的旧 workspace 状态**。代码定位 `src/renderer/src/App.tsx` 的 `onOpenShortcuts` 与 `src/renderer/src/components/app/useAppDocumentPanes.ts` 的 `returnFloatingDocumentToTabs`。堆图证明至少这一条路径，不证明它是唯一持有者，也不能把整个 WebContent 的物理占用归于它。
+
+采集前后均为会话/文档各 1/6、图层/最终版本各 20/120、快照 0/72；之后 6 份磁盘恢复档各 20,971,520 像素仍全部通过。复算：`D="$E/dense-heap-WuirVT"; P="$D/evidence-fee4P5"; python3 "$D/paths.py" "$P/webcontent.heap.json"`；快照 SHA-256 `5b1638abb1bdfc62c290d1177608b7f56f1269f06a57e9ef91cd0a2542966c9b`，节点/边明细在 `$P/paths.json`。桌面复验需先用 `/usr/bin/clang -fobjc-arc -fblocks -c "$D/inspector.m" -o "$D/inspector.o"` 编译隔离宿主探针，以前述 rasterbench `TAURI_CONFIG` 运行 `cargo rustc --locked --manifest-path src-tauri/Cargo.toml --bin moonsprite -- -C "link-arg=$D/inspector.o"` 后运行 `VITE_MOONSPRITE_TILED_RASTER=1 node "$D/run.mjs"`；结束后恢复普通 debug binary。下一步缩小回调捕获范围，再用相同标记及堆图检查是否还有其他强引用链。
+
 ### 8.1 生产写入与别名审计（第一批）
 
 以下按**最终写到哪份存储**分类。`markLayerContentChanged` 经 `detachRuntimeRaster` 展开/解绑稀疏元数据、增加内容版本，但返回的仍是原像素视图；它并不复制或撤销此前发出的 TypedArray。只修改这个函数不能实现 COW。

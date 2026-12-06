@@ -106,6 +106,26 @@ export function withPackedRasterPointEdit<T>(layer: AnimationCelSurface, action:
   }), markRasterStorageContentChanged)
 }
 
+/** Journal offsets are storage-local *bytes*. Preserve channels outside the
+ * patch, including the ends of unaligned runs and preceding overlapping runs. */
+export function withRasterByteEdit<T>(surface: AnimationCelSurface, action: (edit: Pick<PackedRasterEdit, 'copyBytes'>) => T): T {
+  const v = publishedRaster(surface)
+  if (!v) return withPackedRasterEdit(surface, action)
+  return editTiledSurface(surface, draft => action({ copyBytes(offset, bytes) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !ArrayBuffer.isView(bytes) || bytes.BYTES_PER_ELEMENT !== 1 || offset + bytes.length > v.width * v.height * 4) throw new RangeError('Raster byte patch outside storage')
+    for (let i = 0; i < bytes.length;) {
+      const address = offset + i, pixel = Math.floor(address / 4), x = pixel % v.width, y = Math.floor(pixel / v.width)
+      const lane = address % 4, count = Math.min(4 - lane, bytes.length - i)
+      let word = count === 4 ? 0 : draft.read(x, y)
+      for (let j = 0; j < count; j++) {
+        const shift = (lane + j) * 8
+        word = (word & ~(255 << shift)) | bytes[i++] << shift
+      }
+      draft.write(x, y, word)
+    }
+  } }), markRasterStorageContentChanged)
+}
+
 /** History row patches are normalized native-format pixels, unlike byte
  * journal deltas. Publish the complete mixed replay in one transaction. */
 export function withRasterHistoryEdit<T>(layer: AnimationCelSurface, action: (edit: Pick<PackedRasterEdit, 'write' | 'fillRow' | 'copyRow'>) => T): T {

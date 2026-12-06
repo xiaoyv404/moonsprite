@@ -5,7 +5,9 @@ import { type HistoryEntry, type ContentInvalidationHint } from './history'
 import { getLayerStorageOrigin, markLayerContentChanged, markRasterSurfaceContentChanged, setLayerStorageOrigin } from './document-model'
 import { detachRuntimeRaster, lazyRuntimeRasterForSurface, rehydrateRuntimeRasterDocument } from './runtime-raster'
 import { projectHistoryAnimationFrame, resolveAnimationCel } from './animation'
-import { replaceRasterPixels, withPackedRasterEdit } from './raster-packed-edit'
+import { replaceRasterPixels, withRasterByteEdit } from './raster-packed-edit'
+import { publishedRaster, tiledContentIdentity } from './raster-storage/surface'
+import type { RuntimeRasterTiles } from '@shared/types-raster'
 
 export function prepareHistoryDocument(source: SpriteDocument): SpriteDocument {
   for (const layer of source.layers) if (layer.runtimeRaster) detachRuntimeRaster(layer)
@@ -19,10 +21,25 @@ export function prepareHistoryDocument(source: SpriteDocument): SpriteDocument {
  */
 export function historyDocumentTransferView(source: SpriteDocument): SpriteDocument {
   const surfaces = new Map<RasterLayer | AnimationCelSurface, RasterLayer | AnimationCelSurface>()
+  const tiled = new Map<object, RuntimeRasterTiles>()
   const view = <T extends RasterLayer | AnimationCelSurface>(surface: T): T => {
     const existing = surfaces.get(surface)
     if (existing) return existing as T
-    const runtime = lazyRuntimeRasterForSurface(surface)
+    let runtime = lazyRuntimeRasterForSurface(surface)
+    const version = publishedRaster(surface), owner = tiledContentIdentity(surface)
+    if (version && owner) {
+      runtime = tiled.get(owner) ?? null
+      if (!runtime) {
+        const { width, height, format, tileSize } = version, tiles = [...version.tiles()]
+        const tileOffsets = new Int32Array(Math.ceil(width / tileSize) * Math.ceil(height / tileSize))
+        const data = new Uint8Array(tiles.reduce((n, t) => n + t.byteLength, 0))
+        let offset = 0
+        for (const tile of tiles) {
+          tileOffsets[tile.index] = offset + 1; data.set(new Uint8Array(version.copyTile(tile.index)!.buffer), offset); offset += tile.byteLength
+        }
+        runtime = { kind: 'sparse-tiles-v1', format, width, height, tileSize, tileOffsets, data }; tiled.set(owner, runtime)
+      }
+    }
     const descriptors = Object.getOwnPropertyDescriptors(surface)
     descriptors.pixels = { configurable: true, enumerable: true, writable: true, value: runtime
       ? surface.format === 'rgba' ? new Uint8ClampedArray(4) : new Uint32Array(1)
@@ -199,10 +216,10 @@ export function hydrateLocalHistoryDelta(target: SpriteDocument, delta: LocalHis
     const pending: Patch[] = []
     const flush = () => {
       if (!surface) return
-      withPackedRasterEdit(surface, edit => {
+      withRasterByteEdit(surface, edit => {
         for (const patch of pending) edit.copyBytes(patch.offset!, patch[side] as Uint8Array)
       })
-      changedBuffers.add(surface.pixels.buffer)
+      if (!publishedRaster(surface)) changedBuffers.add(surface.pixels.buffer)
       marked.add(surface)
       surface = null
       pending.length = 0
@@ -234,8 +251,9 @@ export function hydrateLocalHistoryDelta(target: SpriteDocument, delta: LocalHis
     }
     flush()
     // Other legacy views can still alias the same backing buffer, even at different offsets.
-    for (const cel of target.animation?.cels ?? []) if (cel.surface && !marked.has(cel.surface) && !lazyRuntimeRasterForSurface(cel.surface) && changedBuffers.has(cel.surface.pixels.buffer)) markRasterSurfaceContentChanged(cel.surface)
-    for (const layer of target.layers) if (!marked.has(layer) && (affected.has(layer.id) || (!lazyRuntimeRasterForSurface(layer) && changedBuffers.has(layer.pixels.buffer)))) markLayerContentChanged(layer)
+    const legacyAlias = (s: AnimationCelSurface) => changedBuffers.size > 0 && !lazyRuntimeRasterForSurface(s) && changedBuffers.has(s.pixels.buffer)
+    for (const cel of target.animation?.cels ?? []) if (cel.surface && !marked.has(cel.surface) && !publishedRaster(cel.surface) && legacyAlias(cel.surface)) markRasterSurfaceContentChanged(cel.surface)
+    for (const layer of target.layers) if (!marked.has(layer) && !publishedRaster(layer) && (affected.has(layer.id) || legacyAlias(layer))) markLayerContentChanged(layer)
     if (delta.celTarget) projectHistoryAnimationFrame(target)
     else target.layers.forEach((layer, index) => setLayerStorageOrigin(layer, origins[side][index]))
   }

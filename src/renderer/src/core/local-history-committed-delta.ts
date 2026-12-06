@@ -5,6 +5,7 @@ import { getLayerStorageOrigin } from './document-model'
 import { resolveAnimationCel } from './animation'
 import { lazyRuntimeRasterForSurface, rasterStorageIdentity } from './runtime-raster'
 import type { LocalHistoryDelta } from './local-history-delta'
+import { tiledContentIdentity } from './raster-storage/surface'
 
 /** Canonical cel geometry and alias topology, independent of the active frame
  * projection. Never read a lazy pixels getter while deciding delta eligibility. */
@@ -12,9 +13,9 @@ export function localHistoryDocumentShape(document: SpriteDocument): string {
   const aliases = new Map<object, number>()
   const storage = (surface: AnimationCelSurface) => {
     const runtime = lazyRuntimeRasterForSurface(surface)
-    const key = runtime ?? surface.pixels.buffer
+    const tiled = tiledContentIdentity(surface), key = tiled ?? runtime ?? surface.pixels.buffer
     if (!aliases.has(key)) aliases.set(key, aliases.size)
-    return [aliases.get(key), runtime ? 0 : surface.pixels.byteOffset, runtime ? 0 : surface.pixels.byteLength]
+    return [aliases.get(key), tiled || runtime ? 0 : surface.pixels.byteOffset, tiled ? surface.width * surface.height * 4 : runtime ? 0 : surface.pixels.byteLength]
   }
   return JSON.stringify([
     document.width, document.height, document.colorMode, document.pixelFormat, document.palette,
@@ -48,15 +49,18 @@ export function captureCommittedHistoryDelta(document: SpriteDocument, entry: Hi
     : document.layers.map((candidate, i) => ({ surface: candidate, path: ['layers', String(i), 'pixels'] }))
   // Different views of one buffer need offset remapping in the encoded journal.
   // Retain a structural checkpoint until that mapping is supported.
-  if (candidates.some(candidate => {
+  const owner = tiledContentIdentity(surface)
+  if (!owner && candidates.some(candidate => {
     const other = candidate.surface
-    return other && !lazyRuntimeRasterForSurface(other) && other.pixels.buffer === surface.pixels.buffer &&
+    return other && !tiledContentIdentity(other) && !lazyRuntimeRasterForSurface(other) && other.pixels.buffer === surface.pixels.buffer &&
       (other.pixels.byteOffset !== surface.pixels.byteOffset || other.pixels.byteLength !== surface.pixels.byteLength)
   })) return null
   const path = cel ? ['animation', 'cels', String(celIndex), 'surface', 'pixels'] : ['layers', String(index), 'pixels']
   const aliases = candidates.flatMap(candidate => {
     const other = candidate.surface
     if (!other || lazyRuntimeRasterForSurface(other)) return []
+    const otherOwner = tiledContentIdentity(other)
+    if (owner || otherOwner) return owner === otherOwner ? [candidate.path] : []
     if (other.pixels.buffer !== surface.pixels.buffer) return []
     if (other.pixels.byteOffset !== surface.pixels.byteOffset || other.pixels.byteLength !== surface.pixels.byteLength) return []
     return [candidate.path]

@@ -269,6 +269,12 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 ### 8.2 已验证的迁移单元
 
+**磁盘本地历史的跨瓦片字节补丁（2026-12-06）：** `hydrateLocalHistoryDelta` 按存储字节偏移回放，不对齐的首尾在瓦片事务里读改写；撤销仍逆序处理重叠补丁。旧缓冲区别名检查跳过已发布的 owner。检查点传输按逻辑 owner 输出稀疏数据，恢复历史栈时重建 COW 绑定。预试还定位到预览可见边界、投影采样和单层 RGBA 合成的可写视图读取：这些读取也已改走只读瓦片路径。
+
+隔离 HOME 的正常 Tauri 编辑器，开启本地历史。RGBA、Indexed 各写入一个 128×64、三帧工程与一个生产 `packLocalHistory` 打包的 v4 日志；通过 `writeLocalHistory` 落盘，工作区 `openPath` 自动恢复历史栈。日志内是构造的两段相互覆盖的字节补丁：第一段从第 4 行（从 0 计）x=62 的最后一个字节开始，跨过 x=64 瓦片接缝；第二段覆盖 x=64 的低字节。Indexed 工程显式包含全部使用的可见调色板 ID。工作区执行重做 → 恢复保存 → 撤销 → 恢复保存 → 再重做。两种格式均确认活动图层、源 Cel 和链接帧的权属一致且为 COW；普通副本持有独立 owner，版本和全部像素不变。每份恢复档写入后单独读回，最后独立解码检查活动层和全部三帧（每个表面 8,192 个像素）；4/4 档案均与各自状态一致。
+
+证据 `$E/journal-bytes-QNkJoP/trial-pyiCt6/result.json`，实测日志分别为 3,428 / 3,473 字节；复验 `VITE_MOONSPRITE_TILED_RASTER=1 node "$E/journal-bytes-QNkJoP/run.mjs"`（隔离 rasterbench debug binary）。定向检查 `VITE_MOONSPRITE_TILED_RASTER=1 pnpm check:dev -- --risk=high src/renderer/src/core/{document-composite-region.ts,document-model.ts,local-history-committed-delta.ts,local-history-delta.ts,local-history-delta.test.ts,local-history-fill.test.ts,preview-projected-renderer.ts,raster-packed-edit.ts,raster-storage/tiled.ts,runtime-raster.ts} src/renderer/src/store/{local-history-service.ts,local-history-service.test.ts,local-history-multiframe.test.ts}`：模块边界、Web 类型检查及 4 文件 47 项通过。这里验证的是持久化日志回放和恢复文件正确性；蒙版写入、长时间内存和真实输入的验收仍单列。
+
 **矩形历史补丁及游程回放（2026-12-06）：** 紧凑点集压缩成矩形补丁时只读目标区域，不索取可写 `pixels`。内存历史按原顺序回放游程、裁剪过的补丁行及独立点；在 COW owner 上一次回放只提交一次事务，行复制跨瓦片拆分，只为实际变化的瓦片创建草稿。RGBA/Indexed 定向测试显式断言点集已压缩成一个矩形补丁；跨右/下边缘瓦片的撤销及重做均保留矩形内未编辑像素、区域外像素以及此前持有的不可变版本。另覆盖变更存储原点后的游程重叠和区域裁剪。
 
 同一 Tauri 编辑器重开 128² RGBA 工程，用 17×17 方笔画出 23×17（391 像素、跨四瓦片）及 19×17（323 像素、位于单瓦片）的两个实心区域。每笔后恢复保存；再执行两次撤销、两次重做。10 个检查点图层及 Cel 均为 COW。首次实际上传 4 块 / 65,536 字节，暖轮仅传变化的 1 块 / 16,384 字节。两份独立读回的归档及每次回放后的图层、Cel 均与按坐标构造的全图期望一致。原始记录 `$E/region-history-DIpw07/trial-IMYXtt/result.json`；复验用隔离 debug binary 运行 `VITE_MOONSPRITE_TILED_RASTER=1 node "$E/region-history-DIpw07/run.mjs"`。生产笔画入口按文档坐标驱动，无输入延迟数据。

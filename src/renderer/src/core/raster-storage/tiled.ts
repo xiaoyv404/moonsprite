@@ -61,6 +61,21 @@ export class TiledRaster {
     return false
   }
 
+  visibleBounds(opaqueIds?: ReadonlySet<number>) {
+    let left = this.width, top = this.height, right = -1, bottom = -1
+    const columns = Math.ceil(this.width / tileSize)
+    for (const page of this.#pages.values()) for (const [slot, tile] of page) {
+      const x = slot % columns * tileSize, y = Math.floor(slot / columns) * tileSize, stride = this.#stride(x)
+      for (let i = 0; i < tile.pixels.length; i++) {
+        const word = tile.pixels[i]
+        if (this.format === 'rgba' ? !(word >>> 24) : !(opaqueIds ? opaqueIds.has(word) : word !== 0)) continue
+        const px = x + i % stride, py = y + Math.floor(i / stride)
+        left = Math.min(left, px); right = Math.max(right, px); top = Math.min(top, py); bottom = Math.max(bottom, py)
+      }
+    }
+    return right < left ? null : { x: left, y: top, width: right - left + 1, height: bottom - top + 1 }
+  }
+
   /** Returns owned words, zero padding the portion outside the surface. */
   readRegion(x: number, y: number, width: number, height: number): Uint32Array {
     const pixels = new Uint32Array(width * height), left = Math.max(0, x), right = Math.min(this.width, x + width)

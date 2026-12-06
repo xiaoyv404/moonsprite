@@ -10,6 +10,7 @@ import { decodeHistoryDelta, materializeLocalHistorySnapshot, unpackLocalHistory
 import { packLocalHistoryAsync } from '@/core/local-history-worker'
 import { getLayerStorageOrigin, setLayerStorageOrigin } from '@/core/document-model'
 import { projectHistoryAnimationFrame } from '@/core/animation'
+import { packDecodedPublications, installDecodedPublications } from '@/core/raster-storage/decoded'
 import { historyEntryLimit, loadEditorPreferences } from '@/core/file-preferences'
 import { recordRuntimeDiagnostic, runtimeDiagnosticsActive } from '@/core/runtime-diagnostics'
 import type { DocumentSession } from './workspace-types'
@@ -324,8 +325,10 @@ const replaceDocument = (target: SpriteDocument, source: SpriteDocument): void =
     sourceFilePath: target.sourceFilePath
   }
   const targetRecord = target as unknown as Record<string, unknown>
+  const restored = cloneDocument(source)
+  if (import.meta.env.VITE_MOONSPRITE_TILED_RASTER === '1') installDecodedPublications(packDecodedPublications(restored))
   for (const key of Object.keys(targetRecord)) delete targetRecord[key]
-  Object.assign(targetRecord, cloneDocument(source), runtimeIdentity)
+  Object.assign(targetRecord, restored, runtimeIdentity)
   target.layers.forEach((layer, index) => setLayerStorageOrigin(layer, getLayerStorageOrigin(source.layers[index])))
 }
 

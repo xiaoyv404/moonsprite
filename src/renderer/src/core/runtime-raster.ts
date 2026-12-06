@@ -149,6 +149,7 @@ export function installDecodedPublication(surface: RasterSurface, version: Tiled
 }
 
 export const surfacePixelsMaterialized = (surface: RasterSurface): boolean => {
+  if (publishedRaster(surface)) return false
   const state = states.get(surface)
   return !state?.runtime || state.pixels !== null || materializedByRuntime.has(state.runtime)
 }

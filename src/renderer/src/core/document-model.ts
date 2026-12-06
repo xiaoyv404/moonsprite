@@ -11,7 +11,7 @@ import { translateCurrent as tr } from './localization'
 import { DEFAULT_PROJECT_DISPLAY_SETTINGS, DEFAULT_PROJECT_STATISTICS, DEFAULT_TIMELAPSE_SETTINGS } from './project-metadata'
 import { addPaletteIdToSlots, normalizePaletteColumns, normalizePaletteSlots, paletteOrderFromSlots, PALETTE_GRID_COLUMNS } from './palette-layout'
 import { assignRasterStorage, cachedRuntimeRasterVisibleBounds, detachRuntimeRaster, installRuntimeRaster, lazyRuntimeRasterForSurface, rasterStorageIdentity, readSurfacePackedLocal, runtimeRasterVisibleBounds, shareRasterSurface } from './runtime-raster'
-import { initializeBlankTiledSurface } from './raster-storage/surface'
+import { initializeBlankTiledSurface, publishedRaster } from './raster-storage/surface'
 import { cloneLayerStyles } from './layer-styles'
 import { backgroundPatternSize, tileBackgroundSurfaceToCanvas } from './background-patterns'
 import { quantizePixelColor } from './pixel-format'
@@ -1002,7 +1002,9 @@ export function rasterContentBounds(surface: RasterContentSurface, palette: read
   const opaquePaletteIds = surface.format === 'indexed'
     ? new Set(palette.filter((entry) => entry.color.a > 0).map((entry) => entry.id))
     : undefined
-  const runtimeBounds = runtimeRasterVisibleBounds(surface, opaquePaletteIds)
+  const version = publishedRaster(surface)
+  const runtimeBounds = version ? version.visibleBounds(opaquePaletteIds) : runtimeRasterVisibleBounds(surface, opaquePaletteIds)
+  if (version) cacheRasterContentBounds(surface, palette, runtimeBounds ?? null)
   if (runtimeBounds !== undefined) return runtimeBounds ? { ...runtimeBounds } : null
   let minX = surface.width
   let minY = surface.height

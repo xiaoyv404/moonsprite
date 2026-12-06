@@ -3,6 +3,7 @@ import type { RasterFormat, RuntimeRasterTiles } from '@shared/types-raster'
 import type { RasterLayer } from '@shared/types-layer'
 import type { SpriteDocument } from '@shared/types-document'
 import { beginRuntimeDiagnosticOperation, runtimeDiagnosticsActive } from './runtime-diagnostics'
+import { assignTiledStorage, forgetTiledBinding, publishedRaster, tiledContentIdentity } from './raster-storage/surface'
 
 type RasterSurface = RasterLayer | AnimationCelSurface
 type RasterPixels = Uint8ClampedArray | Uint32Array
@@ -83,6 +84,7 @@ const installAccessor = (surface: RasterSurface, state: RuntimeRasterState): voi
 }
 
 export const installRuntimeRaster = (surface: RasterSurface, runtime: RuntimeRasterTiles): void => {
+  forgetTiledBinding(surface)
   surface.runtimeRaster = runtime
   installAccessor(surface, { runtime, pixels: null })
 }
@@ -137,7 +139,7 @@ export const lazyRuntimeRasterForSurface = (surface: RasterSurface): RuntimeRast
 }
 
 export const rasterStorageIdentity = (surface: RasterSurface): object => {
-  return lazyRuntimeRasterForSurface(surface) ?? surface.pixels
+  return tiledContentIdentity(surface) ?? lazyRuntimeRasterForSurface(surface) ?? surface.pixels
 }
 
 export const surfacePixelsMaterialized = (surface: RasterSurface): boolean => {
@@ -159,6 +161,7 @@ export const detachRuntimeRaster = (surface: RasterSurface): RasterPixels => {
 }
 
 export const assignRasterStorage = (target: RasterSurface, source: RasterSurface, copyPixels = false): void => {
+  if (assignTiledStorage(target, source, copyPixels)) { states.delete(target); return }
   const runtime = !copyPixels ? runtimeRasterForSurface(source) : null
   if (runtime && !materializedByRuntime.has(runtime)) installRuntimeRaster(target, runtime)
   else target.pixels = copyPixels ? source.pixels.slice() as RasterPixels : source.pixels
@@ -189,6 +192,8 @@ const runtimeByteOffset = (runtime: RuntimeRasterTiles, x: number, y: number): n
 
 export const readSurfacePackedLocal = (surface: RasterSurface, x: number, y: number): number => {
   if (x < 0 || y < 0 || x >= surface.width || y >= surface.height) return 0
+  const version = publishedRaster(surface)
+  if (version) return version.read(x, y)
   const runtime = runtimeRasterForSurface(surface)
   if (runtime && !materializedByRuntime.has(runtime)) {
     const offset = runtimeByteOffset(runtime, x, y)
@@ -212,6 +217,15 @@ export const visitSurfaceRasterRows = (
   const left = Math.max(0, x), top = Math.max(0, y)
   const right = Math.min(surface.width, x + width), bottom = Math.min(surface.height, y + height)
   if (right <= left || bottom <= top) return
+  const version = publishedRaster(surface)
+  if (version) {
+    for (let row = top; row < bottom; row++) {
+      const words = version.readRegion(left, row, right - left, 1)
+      const rgba = surface.format === 'rgba'
+      visit(rgba ? new Uint8Array(words.buffer) : words, 0, words.length, left, row, rgba)
+    }
+    return
+  }
   const runtime = lazyRuntimeRasterForSurface(surface)
   if (runtime) {
     const columns = Math.ceil(runtime.width / runtime.tileSize)
@@ -237,6 +251,8 @@ export const visitSurfaceRasterRows = (
 }
 
 export const readSurfacePackedRegion = (surface: RasterSurface, x: number, y: number, width: number, height: number): Uint32Array => {
+  const version = publishedRaster(surface)
+  if (version && width > 0 && height > 0) return version.readRegion(x, y, width, height)
   const output = new Uint32Array(Math.max(0, width * height))
   if (width <= 0 || height <= 0) return output
   const left = Math.max(0, x)
@@ -312,6 +328,8 @@ export const readSurfacePackedRegion = (surface: RasterSurface, x: number, y: nu
 
 /** Reads an RGBA surface region without packing each pixel through Uint32Array. */
 export const readSurfaceRgbaRegion = (surface: RasterSurface, x: number, y: number, width: number, height: number): Uint8ClampedArray => {
+  const version = publishedRaster(surface)
+  if (version?.format === 'rgba' && width > 0 && height > 0) return new Uint8ClampedArray(version.readRegion(x, y, width, height).buffer)
   const outputWidth = Math.max(0, width)
   const outputHeight = Math.max(0, height)
   const output = new Uint8ClampedArray(outputWidth * outputHeight * 4)

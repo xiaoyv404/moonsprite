@@ -1,4 +1,5 @@
 import type { AnimationCelSurface } from '@shared/types-animation'
+import { publishedRaster } from './raster-storage/surface'
 import type { PaletteEntry } from '@shared/types-color'
 import type { SelectionMask } from '@shared/types-selection'
 import { getRasterContentRevision, rasterContentBounds } from './document-model'
@@ -61,6 +62,8 @@ export const animationCelContentCacheStats = (): AnimationCelContentCacheStats =
 /** Returns whether a cel has visible pixels, reusing the result for shared, revisioned storage. */
 export const animationCelSurfaceHasContent = (surface: AnimationCelSurface, palette: readonly PaletteEntry[] = []): boolean => {
   const opaqueIds = surface.format === 'indexed' ? opaquePaletteIdsFor(palette) : undefined
+  const version = publishedRaster(surface)
+  if (version) return version.hasVisiblePixels(opaqueIds)
   const runtimeBounds = runtimeRasterVisibleBounds(surface, opaqueIds)
   if (runtimeBounds !== undefined) return runtimeBounds !== null
 

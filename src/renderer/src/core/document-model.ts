@@ -3,14 +3,15 @@ import type { AnimationCel, AnimationCelSurface, AnimationTimeline } from '@shar
 import type { CanvasAnchor, SelectionRect } from '@shared/types-selection'
 import type { ColorMode, ImageResizeInterpolation, RuntimeRasterTiles } from '@shared/types-raster'
 import type { FreeTileCelData, FreeTileSourceLayer, Tileset } from '@shared/types-tiles'
-import type { IndexedLayer, LayerGroup, LayerMask, RasterLayer, RgbaLayer } from '@shared/types-layer'
+import type { LayerGroup, LayerMask, RasterLayer } from '@shared/types-layer'
 import type { PaletteEntry, RgbaColor } from '@shared/types-color'
 import type { SpriteDocument } from '@shared/types-document'
 import { colorEquals, packColor, readRgbaPixel, relativeLuminanceColor, TRANSPARENT, unpackColor, writeRgbaPixel } from './raster'
 import { translateCurrent as tr } from './localization'
 import { DEFAULT_PROJECT_DISPLAY_SETTINGS, DEFAULT_PROJECT_STATISTICS, DEFAULT_TIMELAPSE_SETTINGS } from './project-metadata'
 import { addPaletteIdToSlots, normalizePaletteColumns, normalizePaletteSlots, paletteOrderFromSlots, PALETTE_GRID_COLUMNS } from './palette-layout'
-import { cachedRuntimeRasterVisibleBounds, detachRuntimeRaster, installRuntimeRaster, lazyRuntimeRasterForSurface, rasterStorageIdentity, readSurfacePackedLocal, runtimeRasterVisibleBounds } from './runtime-raster'
+import { assignRasterStorage, cachedRuntimeRasterVisibleBounds, detachRuntimeRaster, installRuntimeRaster, lazyRuntimeRasterForSurface, rasterStorageIdentity, readSurfacePackedLocal, runtimeRasterVisibleBounds, shareRasterSurface } from './runtime-raster'
+import { initializeBlankTiledSurface } from './raster-storage/surface'
 import { cloneLayerStyles } from './layer-styles'
 import { backgroundPatternSize, tileBackgroundSurfaceToCanvas } from './background-patterns'
 import { quantizePixelColor } from './pixel-format'
@@ -159,9 +160,13 @@ export const renderLayerMaskRegion = (mask: LayerMask, x: number, y: number, wid
 
 export function createLayer(name: string, width: number, height: number, mode: ColorMode): RasterLayer {
   const common = { id: createId('layer'), name, description: '', visible: true, locked: false, opacity: 1, blendMode: 'normal' as const, width, height, offsetX: 0, offsetY: 0 }
-  return mode === 'indexed'
-    ? { ...common, format: 'indexed', pixels: new Uint32Array(width * height) }
-    : { ...common, format: 'rgba', pixels: new Uint8ClampedArray(width * height * 4) }
+  const tiled = import.meta.env.VITE_MOONSPRITE_TILED_RASTER === '1' && width > 0 && height > 0
+  const count = tiled ? 0 : width * height
+  const layer: RasterLayer = mode === 'indexed'
+    ? { ...common, format: 'indexed', pixels: new Uint32Array(count) }
+    : { ...common, format: 'rgba', pixels: new Uint8ClampedArray(count * 4) }
+  if (tiled) initializeBlankTiledSurface(layer)
+  return layer
 }
 
 /** Creates a blank layer without reserving a full-canvas bitmap before its first edit. */
@@ -179,8 +184,9 @@ export function createDocument(name: string, width: number, height: number, colo
   const now = new Date().toISOString()
   const frameId = 'frame-1'
   const initialSurface = layer.format === 'rgba'
-    ? { format: 'rgba' as const, width, height, offsetX: 0, offsetY: 0, pixels: layer.pixels }
-    : { format: 'indexed' as const, width, height, offsetX: 0, offsetY: 0, pixels: layer.pixels }
+    ? { format: 'rgba' as const, width, height, offsetX: 0, offsetY: 0, pixels: new Uint8ClampedArray(0) }
+    : { format: 'indexed' as const, width, height, offsetX: 0, offsetY: 0, pixels: new Uint32Array(0) }
+  assignRasterStorage(initialSurface, layer)
   return {
     schemaVersion: 18,
     id: createId('doc'),
@@ -1177,9 +1183,9 @@ export function duplicateLayer(document: SpriteDocument, layerId: string): Raste
   const copyId = createId('layer')
   const layerStyles = cloneLayerStyles(source.layerStyles)
   const background = source.background ? { ...source.background } : undefined
-  const copy = source.format === 'rgba'
-    ? { ...source, adjustment: cloneLayerAdjustment(source.adjustment), id: copyId, name: `${source.name} ${tr('core.document.copySuffix')}`, ...(layerStyles ? { layerStyles } : {}), ...(background ? { background } : {}), pixels: new Uint8ClampedArray(source.pixels) } as RgbaLayer
-    : { ...source, adjustment: cloneLayerAdjustment(source.adjustment), id: copyId, name: `${source.name} ${tr('core.document.copySuffix')}`, ...(layerStyles ? { layerStyles } : {}), ...(background ? { background } : {}), pixels: new Uint32Array(source.pixels) } as IndexedLayer
+  const copy = shareRasterSurface(source)
+  assignRasterStorage(copy, source, true)
+  Object.assign(copy, { adjustment: cloneLayerAdjustment(source.adjustment), id: copyId, name: `${source.name} ${tr('core.document.copySuffix')}`, ...(layerStyles ? { layerStyles } : {}), ...(background ? { background } : {}) })
   document.layers.splice(document.layers.findIndex((layer) => layer.id === layerId) + 1, 0, copy)
   document.activeLayerId = copy.id
   return copy

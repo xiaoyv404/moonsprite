@@ -1,5 +1,6 @@
 import type { AnimationCelSurface } from '@shared/types-animation'
-import { markRasterSurfaceContentChanged } from './document-model'
+import { markRasterStorageContentChanged, markRasterSurfaceContentChanged } from './document-model'
+import { editTiledSurface, publishedRaster } from './raster-storage/surface'
 import { lazyRuntimeRasterForSurface, readSurfacePackedLocal } from './runtime-raster'
 
 /** Storage-local, already normalized words. Never hands a writable view to its caller. */
@@ -92,4 +93,15 @@ export function withPackedRasterEdit<T>(layer: AnimationCelSurface, action: (edi
       }
     })
   } finally { active = false; words = null; bytes = null }
+}
+
+/** Point-only admission for migrated tools. A tiled owner publishes once per
+ * synchronous operation; other tools retain the legacy mutable-view fallback. */
+export function withPackedRasterPointEdit<T>(layer: AnimationCelSurface, action: (edit: Pick<PackedRasterEdit, 'read' | 'write'>) => T): T {
+  const version = publishedRaster(layer)
+  if (!version) return withPackedRasterEdit(layer, action)
+  return editTiledSurface(layer, draft => action({
+    read: index => draft.read(index % version.width, Math.floor(index / version.width)),
+    write: (index, value) => draft.write(index % version.width, Math.floor(index / version.width), value)
+  }), markRasterStorageContentChanged)
 }

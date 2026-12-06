@@ -5,7 +5,7 @@ import type { SelectionMask, SelectionRect } from '@shared/types-selection'
 import type { SpriteDocument } from '@shared/types-document'
 import type { TileRepeatMode } from '@shared/types-raster'
 import { getPaletteEntry, layerIndexAt, markLayerContentChanged, normalizeLayerPackedValue, paletteColorIdForCanvas, readLayerColor, readLayerPacked } from './document-model'
-import { withPackedRasterEdit } from './raster-packed-edit'
+import { withPackedRasterPointEdit } from './raster-packed-edit'
 import { preparePixelEdit, recordPixel, type PixelEdit } from './history'
 import { isInBounds, packColor, unpackColor } from './raster'
 import { continuousLinePoints, continuousLinePointsWithFixForLineBrush, rasterLinePoints } from './selection'
@@ -248,7 +248,7 @@ export function paintBrush(
       solidBrushOccupancyCache.set(occupancyKey, occupancy)
     }
   }
-  if (solidStampKey) return withPackedRasterEdit(layer, raster => {
+  if (solidStampKey) return withPackedRasterPointEdit(layer, raster => {
     preparePixelEdit(document, edit)
     const solidValue = solidPackedValue
     const trackCoverage = isSplitBrushEdit(edit) || solidValue === null || Boolean(selection) || Math.abs(geometryAngle % 360) >= 0.0001 || brushCoverageByEdit.has(edit)

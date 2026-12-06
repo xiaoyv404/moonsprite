@@ -44,6 +44,28 @@ export class TiledRaster {
   /** The only bytes leaving storage are independently transferable copies. */
   copyTile(index: number): Uint32Array | undefined { return this.#tile(index)?.pixels.slice() }
 
+  hasVisiblePixels(opaqueIds?: ReadonlySet<number>): boolean {
+    const visible = this.format === 'rgba' ? (value: number) => (value >>> 24) !== 0
+      : (value: number) => opaqueIds ? opaqueIds.has(value) : value !== 0
+    for (const page of this.#pages.values()) for (const tile of page.values()) if (tile.pixels.some(visible)) return true
+    return false
+  }
+
+  /** Returns owned words, zero padding the portion outside the surface. */
+  readRegion(x: number, y: number, width: number, height: number): Uint32Array {
+    const pixels = new Uint32Array(width * height), left = Math.max(0, x), right = Math.min(this.width, x + width)
+    for (let row = Math.max(0, y); row < Math.min(this.height, y + height); row++) {
+      for (let col = left; col < right;) {
+        const stride = this.#stride(col), count = Math.min(right - col, stride - col % tileSize)
+        const tile = this.#tile(this.#index(col, row))
+        const from = (row % tileSize) * stride + col % tileSize
+        if (tile) pixels.set(tile.pixels.subarray(from, from + count), (row - y) * width + col - x)
+        col += count
+      }
+    }
+    return pixels
+  }
+
   edit(action: (mutation: TileMutation) => void) {
     const drafts = new Map<number, Uint32Array>()
     let open = true

@@ -326,6 +326,22 @@ WebContent 下降 177.3 MiB，大于已计数的 64 MiB LRU；两个窗口之间
 
 原始证据：上文同一 `D`，`P="$D/evidence-T6DoOz"`，`kept.json` / `after-heap.json` / `paths.json` / `verified.json`；`python3 "$D/paths.py" "$P/webcontent.heap.json"`，快照 SHA-256 `440b37fdc0c10d5344159eab5aa3a510b3b547584bb98ee50966a1dc5f753430`。D3 定向复验 `VITE_MOONSPRITE_TILED_RASTER=1 pnpm check:dev -- --risk=high src/renderer/src/{App.tsx,components/app/{useAppDocumentPanes.ts,useAppDocumentPanes.test.tsx,useAppSettingsDialogs.tsx}}`：模块边界、Web 类型检查和 6 项面板交互测试通过。真实连续笔画与保存重叠时的等待/处理耗时仍待独立采样。
 
+**24 周期满瓦片长测（2026-12-06，`0284564b`）：归档正确，关闭后物理占用仍未稳定。** 同一 1024² × 20 层原档，每次打开检查 5,120 个已发布瓦片，提交 12 个不同的点编辑并逐次等待实际恢复写入，再关闭并等待关闭任务。每周期保留最后一次写入的磁盘归档。末次空闲 120 秒后才独立解码 24 份归档：288 次成功写入，24 × 20,971,520 个像素全部匹配。每次写入完成、关闭任务完成、关闭后 8 秒和末次 60/120 秒，Worker 均有 4,096 块、64 MiB；待完成编码请求、任务及任务固定的瓦片均为 0。
+
+以下为同一时点宿主及归属进程的物理占用（MiB）；每周期以关闭任务完成为零点，取 `[6,8)` 秒窗口中位数，再对各周期取中位数。合计先按同一时点求和。采集 29,897 个样本，间隔中位数 31.8 ms。
+
+| 周期 / 空闲窗口 | 宿主 | WebContent | GPU | Networking | 合计 | 各周期合计范围 |
+|---|---:|---:|---:|---:|---:|---:|
+| 周期 1–12 | 29.2 | 276.1 | 17.3 | 10.6 | 332.6 | 295.6–480.9 |
+| 周期 13–24 | 29.3 | 597.8 | 19.8 | 10.8 | 654.8 | 473.6–790.8 |
+| 周期 19–24 | 29.4 | 677.3 | 19.8 | 10.8 | 737.4 | 635.7–790.8 |
+| 最后关闭，58–60 秒 | 28.1 | 675.1 | 17.2 | 10.8 | 731.3 | — |
+| 最后关闭，118–120 秒 | 28.1 | 678.7 | 17.2 | 10.8 | 734.8 | — |
+
+末次 60 和 120 秒时，会话及文档各 0/24、图层及最终版本各 0/480、恢复快照 0/288 可通过弱引用访问。后半程关闭后 WebContent 中位数比前半程高 321.7 MiB，末段有上下波动，额外等待未使占用回到前半程水平。已检查对象和 Worker LRU 的结果不足以解释该增长；不能仅据物理占用断定 GC 泄漏。下一步优先以相同 24 周期节奏做零恢复写入对照，区分重复打开/编辑的影响与保存相关增量。
+
+复算：`D="$E/dense-life-24-OECiRZ"; python3 "$D/report.py" "$D/evidence-3RhdfF"`。`cycle-*.json`、`memory.jsonl`、`late-idle.json`、`kept.json`、`verified.json` 为原始记录。用前述隔离 binary 和 `VITE_MOONSPRITE_TILED_RASTER=1 node "$D/run.mjs"` 复跑，结束后恢复普通 debug binary。首次尝试 `evidence-zLWHGX` 的第 9 个周期修订号从 1 跳到 4，首层比预定编辑多 369 个变色像素，未纳入结果；复跑在测试页阻止额外的设备输入，逐次断言修订号为 1 至 12。本长测不是设备输入延迟样本。
+
 ### 8.1 生产写入与别名审计（第一批）
 
 以下按**最终写到哪份存储**分类。`markLayerContentChanged` 经 `detachRuntimeRaster` 展开/解绑稀疏元数据、增加内容版本，但返回的仍是原像素视图；它并不复制或撤销此前发出的 TypedArray。只修改这个函数不能实现 COW。

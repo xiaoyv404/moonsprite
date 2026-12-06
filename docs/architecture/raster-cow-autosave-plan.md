@@ -215,6 +215,20 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 **实施判断：** 单次同步复制已能耗尽一个 60 Hz 帧预算，优先审计画笔、动画 Cel、蒙版和历史回放对共享像素的写入及别名，再实施安全的分片上传。尚需真实连续笔画验证输入退化幅度；不可仅把现有可变缓冲区延迟到后续帧复制，否则恢复文件可能混合多个修订的内容。
 
+**Tauri 同条件复测（2026-12-06，`53e5cee8`，`VITE_MOONSPRITE_TILED_RASTER=1`）：** 复用上述 M4/WKWebView、debug Rust、隔离 HOME、前台 A/B 顺序及采集窗口。1024²×20 RGBA 图层的像素与基线相同：各层首像素红通道 `30+i`、末像素黑色，两者不透明，其他像素为透明黑。初始化用 `withPackedRasterPointEdit`，否则取裸 `pixels` 会回退。每层恰有两个非空瓦片。暖保存只改变提交修订，不修改像素。20 轮均为单段前台采样，每轮 60 个帧间隔。
+
+| 指标（每组 5 轮） | 首次：旧 → 新 | 暖：旧 → 新 |
+|---|---|---|
+| 每次 UI 复制的栅格字节 | 80 MiB → 640 KiB（40 瓦片） | 80 MiB → 0（全部命中） |
+| UI 复制耗时中位数 | 13 ms → 0 ms 读数¹ | 15 ms → 无瓦片复制 |
+| 保存组各轮最长帧的中位数 | 23 → 18 ms | 28 → 18 ms |
+| 无保存对照各轮最长帧的中位数 | 18 → 18 ms | 18 → 18 ms |
+| 保存组各轮帧间隔 P95 的中位数 | 17 → 18 ms | 17 → 18 ms |
+
+¹ 新首次的 5 个批次各复制 655,360 字节，起止时间读数在同一时钟刻度，不能据此推断耗时为零。旧首次实际重合帧为 19–24 ms；新首次没有可解析的正时长重合区间，复制开始时间戳所在帧依次为 17、17、16、18、16 ms。旧暖的重合帧为 18–32 ms；新暖无复制，因此无对应重合帧。10 次新保存另有同步文档捕获读数各 1 ms；表中复制时间不含捕获、清单、消息、编码或磁盘。10 份恢复档分别经 Rust 写入、IPC 读回，解码后检查尺寸、层数及每层全部 1,048,576 个像素，全部一致。最长帧中位数下降，但整体帧 P95 未改善；这组稀疏内容不能代表满瓦片工程。
+
+本机原始证据（相对于 `$E=/private/var/folders/41/l7pd858j1z73nkpmh_w6rpk80000gn/T/opencode`）：基线 `native-raster-evidence-7nCmh4`，本次 `native-cow-replay-G2Jf2I/native-raster-evidence-ffvLX9`。两者均保留 20 个 `run-*-*.json`、逐轮 Perfetto 导出及 `frame-only-summary.json`。可用 `node scripts/raster-save-report.mjs "$E/native-cow-replay-G2Jf2I/native-raster-evidence-ffvLX9/run-1-0.json" NEW_OUTPUT_DIR --native` 单独复算；本次所有轮次仅报告 `incomplete-wait`、`incomplete-handler`。测试页无真实笔画输入，这两项须在具备输入采样条件时单独测量。
+
 ### 8.1 生产写入与别名审计（第一批）
 
 以下按**最终写到哪份存储**分类。`markLayerContentChanged` 经 `detachRuntimeRaster` 展开/解绑稀疏元数据、增加内容版本，但返回的仍是原像素视图；它并不复制或撤销此前发出的 TypedArray。只修改这个函数不能实现 COW。

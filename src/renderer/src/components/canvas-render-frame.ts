@@ -569,6 +569,7 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     previewPixelRects,
     previewPointKey,
     fillPreviewPixelRects,
+    drawOpaqueShapeRows,
     drawPreviewPixel
   } = createCanvasPreviewPixels(pixelPorts)
   const { pendingTilesetTilePreview, queueTilesetTilePreview, drawTilemapEditPreviewTiles } = createCanvasTilePreview({
@@ -649,6 +650,7 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     session,
     paintSelectionForDrag,
     drawShapeContourPreview,
+    drawOpaqueShapeRows,
     document,
     shapeCornerRadius,
     balancedShiftLineEnabled,

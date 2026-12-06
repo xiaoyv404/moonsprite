@@ -2,6 +2,7 @@ import type { RasterLayer } from '@shared/types-layer'
 import type { RgbaColor } from '@shared/types-color'
 import type { SelectionMask, SelectionRect } from '@shared/types-selection'
 import type { ShapeKind } from '@shared/types-brush'
+import { thickShapeRows } from './shape-outline-rows'
 import type { SpriteDocument } from '@shared/types-document'
 import { layerIndexAt } from './document-model'
 import { recordPixel, type PixelEdit } from './history'
@@ -498,6 +499,12 @@ export function rotatedShapePixelPoints(
   if (kind === 'freeform' || kind === 'polygon') return []
   const thickness = Number.isFinite(strokeWidth) ? Math.max(1, Math.min(64, Math.round(strokeWidth))) : 1
   if (thickness > 1 && (kind === 'rectangle-outline' || kind === 'ellipse-outline')) {
+    const bands = thickShapeRows(bounds, kind, canvasWidth, canvasHeight, angle, cornerRadius, thickness, shapeBoundaryPixelPoints)
+    if (bands) {
+      const points: BrushMaskPoint[] = []
+      for (const { y, left, right } of bands) for (let x = left; x <= right; x++) points.push({ x, y, coverage: 255 })
+      return points
+    }
     const filledKind = kind === 'ellipse-outline' ? 'ellipse' : 'rectangle'
     const outer = rotatedShapePixelPoints(bounds, filledKind, canvasWidth, canvasHeight, angle, cornerRadius)
     const innerBounds = { x: bounds.x + thickness, y: bounds.y + thickness, width: bounds.width - thickness * 2, height: bounds.height - thickness * 2 }

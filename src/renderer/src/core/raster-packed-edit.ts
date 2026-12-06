@@ -7,6 +7,8 @@ export interface PackedRasterEdit {
   read(index: number): number
   write(index: number, value: number): void
   fillRow(start: number, length: number, value: number): void
+  /** Copy native-format pixels from caller-owned storage. All offsets are in pixels. */
+  copyRow(start: number, source: Uint32Array | Uint8ClampedArray, sourceStart: number, count: number): void
 }
 
 /** Synchronous legacy backend. Changes are immediately visible to linked cels and
@@ -55,6 +57,19 @@ export function withPackedRasterEdit<T>(layer: RasterLayer, action: (edit: Packe
         beginWrite()
         if (words) words.fill(value, start, start + count)
         else for (let i = start; i < start + count; i++) writeBytes(i, value)
+      },
+      copyRow(start, source, sourceStart, count) {
+        check()
+        if (count === 0) return
+        const indexed = layer.format === 'indexed', stride = indexed ? 1 : 4
+        if (indexed !== (source instanceof Uint32Array)) throw new TypeError('Raster patch format mismatch')
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(sourceStart) || !Number.isSafeInteger(count) ||
+          start < 0 || start >= layer.width * layer.height || count < 0 || count > layer.width - start % layer.width ||
+          sourceStart < 0 || sourceStart + count > source.length / stride) throw new RangeError('Raster patch outside row')
+        beginWrite()
+        const from = sourceStart * stride, end = from + count * stride
+        if (source instanceof Uint32Array) words!.set(source.subarray(from, end), start)
+        else bytes!.set(source.subarray(from, end), start * stride)
       }
     })
   } finally { active = false; words = null; bytes = null }

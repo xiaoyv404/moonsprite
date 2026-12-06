@@ -185,12 +185,13 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
   const { useWorkspace } = await import('/src/store/workspace.ts')
   const { runtimeDiagnosticSnapshot } = await import('/src/core/runtime-diagnostics.ts')
   document.querySelector('canvas.stage-canvas').addEventListener('pointerdown', () => {
+    const before = runtimeDiagnosticSnapshot().at(-1)?.sequence ?? 0
     const capture = startRasterSaveCapture(hz, 3000)
     const operation = new Promise((resolve, reject) => setTimeout(() => {
       Promise.resolve(save ? useWorkspace.getState().autosaveDirty() : undefined).then(resolve, reject)
     }, 500))
     window.rasterRun = Promise.all([capture.finished, operation]).then(([data]) => ({
-      save, data, events: runtimeDiagnosticSnapshot().filter(e => data && e.monotonicMs >= data.summary.startTimeMs && /^(recovery\.|project\.encode\.worker)/.test(e.name))
+      save, data, events: runtimeDiagnosticSnapshot().filter(e => data && e.sequence > before && /^(recovery\.|project\.encode\.worker)/.test(e.name))
     }))
   }, { capture: true, once: true })
 }
@@ -201,6 +202,18 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 **离线导出：** 将 `JSON.stringify(await window.rasterRun)` 的内容保存为本地 `run.json`，在仓库根目录运行 `node scripts/raster-save-report.mjs run.json 新目录 --native`。每轮一个新目录，不覆写已有结果。`raster-save-summary.json` 包含采样分位数、复制字节与重叠帧间隔；`raster-save-trace.json` 使用 Chrome Trace Event 格式，可在本地 Perfetto 中读取。桌面 B 组缺少同一保存 ID 的原生摘要时命令返回非零，仍保留报告供排查；浏览器样本不加 `--native`。新采集的 Worker 阶段按 `worker.timeOrigin - renderer.timeOrigin` 平移，对照消息发出/响应到达边界做合理性检查；旧样本没有时钟证据，只报告时长。Rust 仍只报告时长。轨道编号为展示用编号，不是系统线程 ID。
 
 **已有证据：** Chromium 前台、1024² 单层 RGBA、首次/暖保存 A/B 各 5 轮（共 20 轮），10 次保存每次复制 4 MiB，复制耗时 0.5–1.2 ms，与复制重叠的帧为 15.7–17.2 ms。最大 482.4 ms 帧出现在无保存对照，原因未定位。20 个已有样本均已成功离线导出。该小工程结果不能替代 Tauri 多图层基线；桌面采样仍需记录构建、设备、输入及显示配置并检查原生摘要。
+
+**Tauri 原生保存基线（2026-12-06，`d36064df`）：** Apple M4、macOS 27.3、WKWebView、Rust debug，按 60 Hz 计算预算。隔离 HOME 与应用标识，专用前台测试页调用生产 `RecoveryService.autosave`、编码 Worker、Tauri IPC 和 Rust 恢复写入。固定 1024²×20 个独立 RGBA 稠密图层×1 帧，每层含可压缩的测试像素，关闭录像。该场景隔离保存成本，未运行编辑器笔画或测量输入。A 不保存，B 在 1 秒采集窗口约 200 ms 时保存。页面重载重建冷 Worker；暖样本前有一次成功保存，使用不同修订绕过去重。A/B 交错，各组各 5 轮；存档读回解码检验尺寸、层数和每层哨兵像素在采集后进行。
+
+| 指标 | 首次：A / B | 暖：A / B |
+|---|---|---|
+| 各轮最长 rAF 间隔的中位数 | 18 / 23 ms | 18 / 28 ms |
+| 各轮帧间隔 P95 的中位数 | 17 / 17 ms | 17 / 17 ms |
+| B 的 UI 同步复制时间（中位数；范围） | 13 ms；10–20 ms | 15 ms；7–21 ms |
+
+10 次 B 均复制 80 MiB，即使 Worker 已预热也是全量复制。复制与 18–32 ms 的帧间隔重叠；两组均未记录超过双帧预算的间隔。Rust 工程写入阶段为 4.5–9.3 ms，10 次均成功读回。每轮前台连续段数为 1；一个 A 样本仅 37 个帧间隔，其余为 59–60，因此表中分位数仅描述已采到的间隔。报告器在这些 frame-only 样本上应提示缺失 wait/handler，不能作为绘画测试通过。预试中失焦的批次未计入；相邻轮次用事件序号分界，避免 WebView 时钟舍入将预热事件计入对照组。
+
+**实施判断：** 单次同步复制已能耗尽一个 60 Hz 帧预算，优先审计画笔、动画 Cel、蒙版和历史回放对共享像素的写入及别名，再实施安全的分片上传。尚需真实连续笔画验证输入退化幅度；不可仅把现有可变缓冲区延迟到后续帧复制，否则恢复文件可能混合多个修订的内容。
 
 建议模块：`core/raster-storage/`（types、tile、directory、storage、mutation、read-region、adapters）、`core/document-snapshot/`（capture、lifecycle）、`core/project-worker-sync/`（protocol、upload-scheduler、cache-index）。保留 `runtime-raster.ts` 读取兼容层及既有 Worker client；Core 不依赖 React、Store 或 platform，Store 协调文档事务，平台层负责 IPC。诊断采用现有 core/platform 分层，测试和基准放邻近模块，不新建重复体系。
 

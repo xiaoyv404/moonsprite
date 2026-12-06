@@ -8,8 +8,8 @@ moonsprite/
   src/renderer/           共享编辑器、画布和交互
     src/platform/         浏览器与 Tauri 平台适配
   src/shared/             共享类型
-  src-tauri/              Windows 原生宿主与打包配置
-  out/renderer/           Windows 前端构建结果（兼容现有 Tauri 配置）
+  src-tauri/              Windows / macOS Tauri 宿主与独立打包配置
+  out/renderer/           桌面版前端构建结果
   out/web-trial/          独立 Web 体验版构建结果
 ```
 
@@ -29,6 +29,21 @@ moonsprite/
 
 体验版共享绘图和动画功能，不设置时长、画布尺寸或帧数限制。文件通过选择器或拖放导入，保存和导出触发浏览器下载；浏览器无法确认下载最终写入磁盘，也不会覆盖原文件。恢复数据和本地历史使用当前站点的 IndexedDB，清除站点数据会删除它们，请主动下载工程备份。资源库（笔刷、工作区等）的浏览器自定义项目目前仅在当前会话有效。原生文件夹、Lua、扩展、系统字体管理等桌面能力尚不支持 Web；对应适配接口保留现有不可用行为。
 
+## macOS 完整版
+
+需要 macOS 14 或更高版本、Xcode Command Line Tools、Rust stable、Node.js 22 和 pnpm 11。在仓库根目录执行：
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev:macos
+```
+
+需要本地打包时，`pnpm build:macos` 使用当前 Rust 目标架构生成 `.app` / `.dmg`（Apple Silicon 为 `aarch64-apple-darwin`，Intel 为 `x86_64-apple-darwin`）。它不构建 Windows 缩略图 DLL；该命令不提供正式发行签名或公证。`pnpm package` 的 Windows 发布流程不变。
+
+工程和扩展文件通过 Finder 文件关联交给编辑器，也可在应用内打开。自定义资源和缩时录像存放在 `~/Library/Application Support/art.moonpx.moonsprite/library/`，不写入 `.app`。资源管理器缩略图、屏幕级吸色、系统字体枚举和 WebView2 诊断仅支持 Windows；macOS 仍可导入字体、使用画布内吸色。
+
+macOS 上的扩展附属窗口不使用 WKWebView 私有 API，会以不透明窗口显示；桌面宠物等依赖透明背景的扩展显示效果与 Windows 不同。
+
 ## 后续平台
 
-Android、iOS、macOS 各预留 full/trial 两个目标，目前均为 planned。实际接入时增加该平台宿主、输入与文件适配、独立打包配置和测试，再修改状态。体验版限制应集中配置，共享核心算法无需复制。移动端适配与签名发布不因增加目标名称而自动完成。
+Android 和 iOS 的 full/trial 以及 macOS trial 均为 planned。Linux 没有受支持的应用目标。实际接入时增加该平台宿主、输入与文件适配、独立打包配置和测试，再修改状态。体验版限制应集中配置，共享核心算法无需复制。移动端适配与签名发布不因增加目标名称而自动完成。

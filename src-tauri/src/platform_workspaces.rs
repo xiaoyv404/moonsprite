@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::platform_paths::ensure_executable_subdirectory;
+use crate::platform_paths::ensure_library_subdirectory;
 use crate::platform_storage::atomic_write;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -39,7 +39,7 @@ pub(crate) struct WorkspaceListing {
 }
 
 fn workspace_dir() -> Result<PathBuf, String> {
-    ensure_executable_subdirectory("workspaces", "工作区")
+    ensure_library_subdirectory("workspaces", "工作区")
 }
 
 fn valid_workspace_id(id: &str) -> bool {

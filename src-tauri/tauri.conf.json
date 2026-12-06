@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "pnpm dev:web",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "pnpm build:web && pnpm build:thumbnail",
+    "beforeBuildCommand": "pnpm build:web",
     "frontendDist": "../out/renderer"
   },
   "app": {
@@ -26,19 +26,17 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",
       "icons/128x128.png",
       "icons/256x256.png",
       "icons/512x512.png",
-      "icons/icon.ico"
+      "icons/icon.ico",
+      "icons/icon.icns"
     ],
-    "shortDescription": "Windows pixel art editor",
+    "shortDescription": "Pixel art editor",
     "resources": {
-      "thumbnail-provider/target/release/moonsprite_thumbnail.dll": "moonsprite_thumbnail.dll",
-      "resources/moonsprite-file.ico": "moonsprite-file.ico",
       "resources/fonts/licenses/Fusion-Pixel-Font-OFL-1.1.txt": "font-licenses/Fusion-Pixel-Font-OFL-1.1.txt",
       "resources/fonts/licenses/Silkscreen-OFL-1.1.txt": "font-licenses/Silkscreen-OFL-1.1.txt",
       "resources/fonts/licenses/Tiny5-OFL-1.1.txt": "font-licenses/Tiny5-OFL-1.1.txt"
@@ -58,12 +56,6 @@
         "role": "Editor",
         "mimeType": "application/x-msext"
       }
-    ],
-    "windows": {
-      "nsis": {
-        "installMode": "currentUser",
-        "installerHooks": "windows/thumbnail-provider.nsh"
-      }
-    }
+    ]
   }
 }

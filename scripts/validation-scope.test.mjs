@@ -56,6 +56,15 @@ test('Cargo integration tests resolve to their top-level targets, including nest
   )
 })
 
+test('Tauri platform overlays trigger desktop validation', () => {
+  for (const platform of ['windows', 'macos', 'dev']) {
+    const scope = classifyValidationScope([`src-tauri/tauri.${platform}.conf.json`])
+    assert.equal(scope.rust, true)
+    assert.equal(scope.desktop, true)
+    assert.equal(scope.thumbnail, false)
+  }
+})
+
 test('依赖、配置和 CI 变化使用保守的完整范围', () => {
   for (const file of ['package.json', 'pnpm-lock.yaml', '.github/workflows/ci.yml']) {
     const scope = classifyValidationScope([file])

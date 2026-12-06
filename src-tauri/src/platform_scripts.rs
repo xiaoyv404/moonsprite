@@ -11,7 +11,7 @@ use serde_json::Value as JsonValue;
 use tauri::State;
 
 use crate::{
-    platform_extensions, platform_paths::ensure_executable_subdirectory,
+    platform_extensions, platform_paths::ensure_library_subdirectory,
     platform_storage::atomic_write,
 };
 
@@ -225,7 +225,7 @@ pub(crate) struct LuaScriptRunResult {
 }
 
 fn script_directory() -> Result<PathBuf, String> {
-    let directory = ensure_executable_subdirectory("scripts", "脚本")?;
+    let directory = ensure_library_subdirectory("scripts", "脚本")?;
     seed_builtin_scripts(&directory)?;
     Ok(directory)
 }

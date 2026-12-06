@@ -69,3 +69,35 @@ jobs:
         run: cargo fmt --check --manifest-path src-tauri/thumbnail-provider/Cargo.toml
       - if: steps.scope.outputs.web == 'true'
         run: pnpm build:web
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.9.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - id: scope
+        run: node scripts/ci-scope.mjs
+      - if: steps.scope.outputs.web == 'true' || steps.scope.outputs.rust == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.scope.outputs.web == 'true'
+        run: pnpm exec vitest run src/renderer/src/platform/document-drop-service.test.ts
+      - if: steps.scope.outputs.web == 'true' || steps.scope.outputs.rust == 'true'
+        run: pnpm build:web
+      - if: steps.scope.outputs.rust == 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.scope.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - if: steps.scope.outputs.rust == 'true'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --test timelapse_library

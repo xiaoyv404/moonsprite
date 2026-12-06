@@ -1,6 +1,7 @@
 import { fireEvent, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Event } from '@tauri-apps/api/event'
+import { listen, type Event } from '@tauri-apps/api/event'
+import { invoke } from '@tauri-apps/api/core'
 import type { DragDropEvent } from '@tauri-apps/api/window'
 import { startDocumentDropService } from './document-drop-service'
 
@@ -10,9 +11,40 @@ const dropEvent = (paths: string[]): Event<DragDropEvent> => ({
   payload: { type: 'drop', paths, position: { x: 0, y: 0 } } as DragDropEvent
 })
 
-afterEach(() => vi.restoreAllMocks())
+vi.mock('@tauri-apps/api/event', { spy: true })
+vi.mock('@tauri-apps/api/core', { spy: true })
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
 
 describe('document drop service', () => {
+  it('subscribes before draining Finder files, then handles live Finder opens', async () => {
+    vi.stubEnv('VITE_MOONSPRITE_TARGET', 'macos-full')
+    let handler: ((event: Event<unknown>) => void) | undefined
+    const cleanup = vi.fn()
+    vi.mocked(listen).mockImplementation(async (name, callback) => {
+      expect(name).toBe('app:file-drop')
+      handler = callback as (event: Event<unknown>) => void
+      return cleanup
+    })
+    vi.mocked(invoke).mockImplementation(async <T>(name: string) => {
+      expect(name).toBe('take_finder_files')
+      expect(handler).toBeTypeOf('function')
+      return ['/Users/artist/Cold Launch.moonsprite'] as unknown as T
+    })
+    const openPath = vi.fn(async () => true)
+    const stop = startDocumentDropService({ openPath, pathForFile: () => '', desktop: true, nativeSources: [] })
+
+    await waitFor(() => expect(openPath).toHaveBeenCalledWith('/Users/artist/Cold Launch.moonsprite'))
+    handler?.({ event: 'app:file-drop', id: 1, payload: ['/Users/artist/Live.moonsprite'] })
+    await waitFor(() => expect(openPath).toHaveBeenCalledTimes(2))
+    expect(openPath).toHaveBeenLastCalledWith('/Users/artist/Live.moonsprite')
+    stop()
+    expect(cleanup).toHaveBeenCalledOnce()
+  })
+
   it('deduplicates the same file reported by native and Rust channels', async () => {
     let nativeHandler!: (event: Event<DragDropEvent>) => void
     let rustHandler!: (paths: string[]) => void

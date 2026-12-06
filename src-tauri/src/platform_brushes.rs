@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::platform_paths::ensure_executable_subdirectory;
+use crate::platform_paths::ensure_library_subdirectory;
 use crate::platform_storage::atomic_write;
 
 const BRUSH_ORDER_FILE: &str = ".brush-order.json";
@@ -46,7 +46,7 @@ pub(crate) struct BrushListing {
 }
 
 fn brush_dir() -> Result<PathBuf, String> {
-    ensure_executable_subdirectory("brushes", "笔刷")
+    ensure_library_subdirectory("brushes", "笔刷")
 }
 
 fn read_brush_order(directory: &Path) -> Vec<String> {

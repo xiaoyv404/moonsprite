@@ -9,7 +9,7 @@ const normalize = (file) => file.replaceAll('\\', '/')
  * check while still reporting success.
  */
 export const normalizeValidationFile = (file, repositoryRoot = process.cwd()) => {
-  const value = String(file ?? '').trim()
+  const value = normalize(String(file ?? '').trim())
   if (!value) throw new Error('验证文件路径不能为空。')
   const absolute = isAbsolute(value) ? resolve(value) : resolve(repositoryRoot, value)
   const normalizedRoot = resolve(repositoryRoot)
@@ -78,7 +78,7 @@ export function classifyValidationScope(files, { forceFull = false, expandFull =
       'src-tauri/icons/',
       'src-tauri/resources/',
     ])
-    || /^src-tauri\/(Cargo\.(toml|lock)|build\.rs|tauri\.conf\.json)$/.test(file)
+    || /^src-tauri\/(Cargo\.(toml|lock)|build\.rs|tauri(?:\.(?:windows|macos|dev))?\.conf\.json)$/.test(file)
   ))
   const desktop = expand || rust || normalizedFiles.some((file) => /scripts\/(desktop-regression|tauri-smoke|prepare-release)\.mjs$/.test(file))
 

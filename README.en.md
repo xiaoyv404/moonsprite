@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-MoonSprite is an original, source-available pixel art workstation for Windows, built with Tauri 2, React, TypeScript, Zustand, and Canvas. It is not affiliated with Aseprite and does not use Aseprite source code, branding, or visual assets.
+MoonSprite is an original, source-available pixel art workstation for Windows and macOS, built with Tauri 2, React, TypeScript, Zustand, and Canvas. It is not affiliated with Aseprite and does not use Aseprite source code, branding, or visual assets.
 
 The current source version is `1.0.0-beta9` on the Beta channel, and the latest packaged version is [`1.0.0-beta9`](docs/changelog/1.0.0-beta9.md). The capabilities below describe the current source implementation; see the corresponding release record for changes included in the packaged version.
 
@@ -68,6 +68,7 @@ Place ordinary Lua scripts in the `scripts/` directory beside the installed appl
 - pnpm 11
 - Rust stable
 - Windows 10/11 with the WebView2 Runtime
+- macOS 14+ with Xcode Command Line Tools; use `pnpm dev:macos` (see the [platform guide](apps/README.md))
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -84,7 +85,7 @@ Protected architecture boundaries, releases, and packaging use separate gates. S
 
 ## Runtime Directories
 
-The distributed application creates or uses the following directories beside the MoonSprite executable:
+The distributed application uses the directory beside the executable on Windows and `~/Library/Application Support/art.moonpx.moonsprite/library/` on macOS. Subdirectories include:
 
 - `gallery/`: home gallery and default project save location.
 - `exports/`: default export location for images, animation, video, and palette images.

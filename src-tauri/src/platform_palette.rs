@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::platform_paths::ensure_executable_subdirectory;
+use crate::platform_paths::ensure_library_subdirectory;
 use crate::platform_storage::atomic_write;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -136,7 +136,7 @@ fn chrono_like_timestamp() -> u128 {
 }
 
 fn palette_dir() -> Result<PathBuf, String> {
-    let directory = ensure_executable_subdirectory("palettes", "色板")?;
+    let directory = ensure_library_subdirectory("palettes", "色板")?;
     // Built-in palettes are embedded resources. Remove copies created by older builds so
     // the user palette directory contains only user-owned files.
     for (file_name, _) in DEFAULT_PALETTES {

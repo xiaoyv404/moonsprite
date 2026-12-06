@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-MoonSprite 是面向 Windows 的原创源码可见像素画工作台，使用 Tauri 2、React、TypeScript、Zustand 和 Canvas 构建。项目与 Aseprite 无隶属关系，也不使用其源码、品牌或视觉资产。
+MoonSprite 是面向 Windows 和 macOS 的原创源码可见像素画工作台，使用 Tauri 2、React、TypeScript、Zustand 和 Canvas 构建。项目与 Aseprite 无隶属关系，也不使用其源码、品牌或视觉资产。
 
 当前源码版本为 `1.0.0-beta9`（Beta 通道），最近一次已打包版本为 [`1.0.0-beta9`](docs/changelog/1.0.0-beta9.md)。下列能力以当前源码实现为准；已打包版本的变更范围见对应更新记录。
 
@@ -68,6 +68,7 @@ MoonSprite 是面向 Windows 的原创源码可见像素画工作台，使用 Ta
 - pnpm 11
 - Rust stable
 - Windows 10/11 与 WebView2 Runtime
+- macOS 14+ 与 Xcode Command Line Tools；使用 `pnpm dev:macos`，详见[平台与版本](apps/README.md)
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -84,7 +85,7 @@ pnpm check:dev -- <本次修改的文件...>
 
 ## 运行时目录
 
-发行版会在 MoonSprite 可执行文件旁创建或使用以下目录：
+发行版在 Windows 上使用可执行文件旁的目录，在 macOS 上使用 `~/Library/Application Support/art.moonpx.moonsprite/library/`。子目录包括：
 
 - `gallery/`：首页画廊与默认工程保存位置。
 - `exports/`：图片、动画、视频和调色板的默认导出位置。

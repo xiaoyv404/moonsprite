@@ -39,6 +39,8 @@ use close_coordinator::CloseCoordinator;
 struct AppState {
     close_requests: Arc<CloseCoordinator>,
     startup_files: Mutex<Vec<String>>,
+    #[cfg(target_os = "macos")]
+    finder_files: Mutex<Option<Vec<String>>>,
 }
 
 fn supported_file_paths(arguments: impl IntoIterator<Item = OsString>) -> Vec<String> {
@@ -85,6 +87,47 @@ fn take_startup_files(state: State<'_, AppState>) -> Vec<String> {
         return Vec::new();
     };
     std::mem::take(&mut *files)
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn take_finder_files(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    if window.label() != "main" {
+        return Err("Only the main window can receive Finder files".into());
+    }
+    state
+        .finder_files
+        .lock()
+        .map(|mut pending| pending.take().unwrap_or_default())
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn handle_macos_event(app: &AppHandle, event: tauri::RunEvent) {
+    let tauri::RunEvent::Opened { urls } = event else {
+        return;
+    };
+    let paths = supported_file_paths(urls.into_iter().filter_map(|url| {
+        url.to_file_path().ok().map(PathBuf::into_os_string)
+    }));
+    if paths.is_empty() {
+        return;
+    }
+    let state = app.state::<AppState>();
+    if let Ok(mut pending) = state.finder_files.lock() {
+        if let Some(queue) = pending.as_mut() {
+            queue.extend(paths);
+            return;
+        }
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        if let Err(error) = window.emit_to("main", "app:file-drop", paths) {
+            eprintln!("Could not forward Finder files: {error}");
+        }
+    }
 }
 
 #[tauri::command]
@@ -163,6 +206,8 @@ pub fn run() {
         ))
         .manage(AppState {
             startup_files: Mutex::new(startup_files),
+            #[cfg(target_os = "macos")]
+            finder_files: Mutex::new(Some(Vec::new())),
             ..AppState::default()
         })
         .manage(platform_recovery::RecoveryState::default())
@@ -173,8 +218,11 @@ pub fn run() {
         .manage(platform_scripts::LuaScriptRuntime::default())
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
-                let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
-                window.set_icon(icon)?;
+                #[cfg(windows)]
+                {
+                    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
+                    window.set_icon(icon)?;
+                }
                 platform_diagnostics::install_webview_failure_diagnostics(&window)?;
             }
             platform_diagnostics::record_runtime_version(app.handle());
@@ -191,6 +239,8 @@ pub fn run() {
             platform_dialogs::open_files,
             platform_dialogs::open_brush_images,
             take_startup_files,
+            #[cfg(target_os = "macos")]
+            take_finder_files,
             platform_dialogs::save_project,
             platform_dialogs::export_image,
             platform_dialogs::save_palette_image,
@@ -334,6 +384,10 @@ pub fn run() {
                 });
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running MoonSprite");
+        .build(tauri::generate_context!())
+        .expect("error while running MoonSprite")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            handle_macos_event(_app, _event);
+        });
 }

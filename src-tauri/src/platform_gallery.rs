@@ -5,7 +5,7 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 
-use crate::platform_paths::ensure_executable_subdirectory;
+use crate::platform_paths::ensure_library_subdirectory;
 use crate::platform_storage::atomic_write;
 
 #[derive(Debug, Serialize)]
@@ -45,7 +45,7 @@ fn app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn gallery_dir() -> Result<PathBuf, String> {
-    ensure_executable_subdirectory("gallery", "图库")
+    ensure_library_subdirectory("gallery", "图库")
 }
 
 fn builtin_example_marker(app: &AppHandle) -> Result<PathBuf, String> {

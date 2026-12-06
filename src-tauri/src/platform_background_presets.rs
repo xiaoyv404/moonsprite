@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::platform_paths::ensure_executable_subdirectory;
+use crate::platform_paths::ensure_library_subdirectory;
 use crate::platform_storage::atomic_write;
 
 const PRESET_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "gif"];
@@ -54,7 +54,7 @@ pub(crate) struct BackgroundPresetListing {
 }
 
 fn preset_dir() -> Result<PathBuf, String> {
-    let directory = ensure_executable_subdirectory("BackgroundPresets", "背景图层预设")?;
+    let directory = ensure_library_subdirectory("BackgroundPresets", "背景图层预设")?;
     seed_builtin_presets(&directory)?;
     Ok(directory)
 }

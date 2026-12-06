@@ -1,4 +1,5 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { normalizeDroppedDocumentPaths } from '@/core/document-drop'
@@ -27,8 +28,19 @@ export interface DocumentDropServiceOptions {
   warn?: (message: string, error: unknown) => void
 }
 
-const defaultRustSubscriber: RustDropSubscriber = (onDrop) =>
-  listen<string[]>('app:file-drop', (event) => onDrop(event.payload))
+const defaultRustSubscriber: RustDropSubscriber = async (onDrop) => {
+  const unlisten = await listen<string[]>('app:file-drop', (event) => onDrop(event.payload))
+  if (import.meta.env.VITE_MOONSPRITE_TARGET === 'macos-full') {
+    try {
+      // Register the live listener before draining Finder's cold-launch queue.
+      onDrop(await invoke<string[]>('take_finder_files'))
+    } catch (error) {
+      unlisten()
+      throw error
+    }
+  }
+  return unlisten
+}
 
 export function startDocumentDropService(options: DocumentDropServiceOptions): () => void {
   const target = options.eventTarget ?? window
@@ -93,7 +105,7 @@ export function startDocumentDropService(options: DocumentDropServiceOptions): (
       ({ paths, position }) => options.onDragOver?.(paths, { x: position.x / devicePixelRatio, y: position.y / devicePixelRatio }),
       () => options.onDragLeave?.()
     )))
-    if (rustSubscriber) subscribe('rust-window-event', () => rustSubscriber((paths) => handleDroppedPaths(paths)))
+    if (rustSubscriber) subscribe('rust-window-event', () => rustSubscriber((paths) => { if (active) handleDroppedPaths(paths) }))
   }
 
   const dragOver = (event: DragEvent): void => {

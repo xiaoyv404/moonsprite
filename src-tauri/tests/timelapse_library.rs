@@ -30,11 +30,18 @@ fn evicted_store_keeps_old_and_new_ranges_readable() -> Result<(), Box<dyn std::
 }
 
 #[test]
-fn library_is_next_to_executable() -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(
-        platform_timelapse::root()?,
-        platform_paths::executable_directory()?.join("timelapse-v1")
-    );
+fn library_uses_the_platform_storage_root() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "macos")]
+    let expected = dirs::home_dir()
+        .ok_or("Missing home directory")?
+        .join("Library/Application Support/art.moonpx.moonsprite/library");
+    #[cfg(not(target_os = "macos"))]
+    let expected = std::env::current_exe()?
+        .parent()
+        .ok_or("Missing executable directory")?
+        .to_path_buf();
+    assert_eq!(platform_paths::resource_library_directory()?, expected);
+    assert_eq!(platform_timelapse::root()?, expected.join("timelapse-v1"));
     Ok(())
 }
 

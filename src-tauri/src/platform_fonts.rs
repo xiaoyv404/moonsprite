@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::platform_paths::{ensure_executable_subdirectory, executable_directory};
+use crate::platform_paths::{ensure_library_subdirectory, resource_library_directory};
 use crate::platform_storage::atomic_write;
 
 const FONT_EXTENSIONS: &[&str] = &["ttf", "ttc", "otf", "woff", "woff2"];
@@ -46,8 +46,8 @@ pub(crate) struct FontListing {
 }
 
 fn font_dir() -> Result<PathBuf, String> {
-    let directory = ensure_executable_subdirectory("Font", "字体")?;
-    let legacy = executable_directory()?.join("fonts");
+    let directory = ensure_library_subdirectory("Font", "字体")?;
+    let legacy = resource_library_directory()?.join("fonts");
     if legacy.is_dir() {
         for source in fs::read_dir(&legacy)
             .into_iter()

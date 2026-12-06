@@ -93,7 +93,7 @@ const run = (command, commandArgs, runOptions = {}) => {
 }
 
 const runPnpm = (commandArgs) => {
-  if (process.env.npm_execpath) {
+  if (/\.[cm]?js$/i.test(process.env.npm_execpath ?? '')) {
     run(process.execPath, [process.env.npm_execpath, ...commandArgs])
     return
   }

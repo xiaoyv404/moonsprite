@@ -24,7 +24,8 @@ const workerSafeUpng = (): Plugin => ({
 export default defineConfig(({ mode }) => {
   const performanceBuild = mode === 'performance-production' || mode === 'performance-profile'
   const reactProfile = mode === 'performance-profile'
-  const target = process.env.MOONSPRITE_TARGET ?? (mode === 'web-trial' ? 'web-trial' : 'windows-full')
+  const desktopTarget = (process.env.TAURI_ENV_PLATFORM ?? process.platform) === 'darwin' ? 'macos-full' : 'windows-full'
+  const target = process.env.MOONSPRITE_TARGET ?? (mode === 'web-trial' ? 'web-trial' : desktopTarget)
   if (!(target in targets) || targets[target as keyof typeof targets].status !== 'ready') {
     throw new Error(`Unsupported or planned MoonSprite target: ${target}`)
   }

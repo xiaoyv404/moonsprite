@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBuildCommand": "pnpm build:web && pnpm build:thumbnail"
+  },
+  "bundle": {
+    "targets": ["nsis"],
+    "resources": {
+      "thumbnail-provider/target/release/moonsprite_thumbnail.dll": "moonsprite_thumbnail.dll",
+      "resources/moonsprite-file.ico": "moonsprite-file.ico"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/thumbnail-provider.nsh"
+      }
+    }
+  }
+}

@@ -9,7 +9,7 @@ use std::{
 };
 use zip::ZipArchive;
 
-use crate::{platform_paths::ensure_executable_subdirectory, platform_storage::atomic_write};
+use crate::{platform_paths::ensure_library_subdirectory, platform_storage::atomic_write};
 
 pub(crate) const EXTENSION_PACKAGE_EXTENSION: &str = "msext";
 const EXTENSION_DIRECTORY_NAME: &str = "extensions";
@@ -359,7 +359,7 @@ struct PackageInspection {
 }
 
 fn extension_directory() -> Result<PathBuf, String> {
-    let directory = ensure_executable_subdirectory(EXTENSION_DIRECTORY_NAME, "扩展")?;
+    let directory = ensure_library_subdirectory(EXTENSION_DIRECTORY_NAME, "扩展")?;
     let metadata =
         fs::symlink_metadata(&directory).map_err(|error| format!("无法检查扩展文件夹：{error}"))?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {

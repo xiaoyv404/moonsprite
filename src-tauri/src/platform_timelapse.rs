@@ -64,7 +64,7 @@ fn safe_id(value: &str) -> Result<&str, String> {
 }
 
 pub fn root() -> Result<PathBuf, String> {
-    crate::platform_paths::executable_directory().map(|p| p.join("timelapse-v1"))
+    crate::platform_paths::resource_library_directory().map(|p| p.join("timelapse-v1"))
 }
 
 fn checksum(data: &[u8]) -> u32 {

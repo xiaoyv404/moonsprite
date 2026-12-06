@@ -1,13 +1,15 @@
 {
   "name": "moonsprite",
   "version": "1.0.0-beta9",
-  "description": "An original, source-available pixel art workstation for Windows.",
+  "description": "An original, source-available pixel art workstation for Windows and macOS.",
   "author": "MoonSprite contributors",
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "dev": "tauri dev --config src-tauri/tauri.dev.conf.json",
     "dev:windows": "pnpm dev",
     "build:windows": "pnpm build",
+    "dev:macos": "pnpm dev",
+    "build:macos": "pnpm build",
     "dev:web-trial": "vite --config vite.config.ts --mode web-trial",
     "build:web-trial": "vite build --config vite.config.ts --mode web-trial",
     "preview:web-trial": "vite preview --config vite.config.ts --mode web-trial --port 4174",

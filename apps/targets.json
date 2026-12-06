@@ -5,6 +5,6 @@
   "android-trial": { "platform": "android", "edition": "trial", "status": "planned" },
   "ios-full": { "platform": "ios", "edition": "full", "status": "planned" },
   "ios-trial": { "platform": "ios", "edition": "trial", "status": "planned" },
-  "macos-full": { "platform": "macos", "edition": "full", "status": "planned" },
+  "macos-full": { "platform": "macos", "edition": "full", "status": "ready" },
   "macos-trial": { "platform": "macos", "edition": "trial", "status": "planned" }
 }

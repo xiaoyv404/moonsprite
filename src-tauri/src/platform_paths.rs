@@ -3,13 +3,22 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn executable_directory() -> Result<PathBuf, String> {
+#[cfg(not(target_os = "macos"))]
+pub fn resource_library_directory() -> Result<PathBuf, String> {
     let executable = std::env::current_exe()
         .map_err(|error| format!("无法确定 MoonSprite 程序目录：{error}"))?;
     executable
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| "无法确定 MoonSprite 程序目录。".to_string())
+}
+
+#[cfg(target_os = "macos")]
+pub fn resource_library_directory() -> Result<PathBuf, String> {
+    // A bundled app may be read-only. Keep resources outside the .app.
+    dirs::data_dir()
+        .map(|path| path.join("art.moonpx.moonsprite").join("library"))
+        .ok_or_else(|| "无法确定 MoonSprite 用户资料库目录。".to_string())
 }
 
 pub fn ensure_subdirectory(root: &Path, name: &str, label: &str) -> Result<PathBuf, String> {
@@ -19,12 +28,12 @@ pub fn ensure_subdirectory(root: &Path, name: &str, label: &str) -> Result<PathB
     Ok(directory)
 }
 
-pub fn ensure_executable_subdirectory(name: &str, label: &str) -> Result<PathBuf, String> {
-    ensure_subdirectory(&executable_directory()?, name, label)
+pub fn ensure_library_subdirectory(name: &str, label: &str) -> Result<PathBuf, String> {
+    ensure_subdirectory(&resource_library_directory()?, name, label)
 }
 
 pub(crate) fn export_directory() -> Result<PathBuf, String> {
-    ensure_executable_subdirectory("exports", "导出")
+    ensure_library_subdirectory("exports", "导出")
 }
 
 #[cfg(test)]

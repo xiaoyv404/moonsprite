@@ -147,7 +147,10 @@ pub(crate) async fn show_extension_window(
         .get_webview_window("main")
         .ok_or_else(|| "主窗口不存在。".to_string())?;
     let label = extension_window_label(&extension_id, &window_id);
-    let initialize_region = options.transparent && app.get_webview_window(&label).is_none();
+    // WKWebView transparency requires a private API on macOS. Keep extension
+    // windows usable as opaque windows without enabling that API.
+    let transparent = options.transparent && !cfg!(target_os = "macos");
+    let initialize_region = transparent && app.get_webview_window(&label).is_none();
     let window = if let Some(window) = app.get_webview_window(&label) {
         window
     } else {
@@ -157,15 +160,16 @@ pub(crate) async fn show_extension_window(
             extension_window_url(&extension_id, &window_id, &resource_id),
         )
         .title("MoonSprite Extension")
-        .decorations(false)
-        .transparent(options.transparent);
-        let builder = if options.transparent {
+        .decorations(false);
+        #[cfg(not(target_os = "macos"))]
+        let builder = builder.transparent(transparent);
+        let builder = if transparent {
             builder.background_color(Color(0, 0, 0, 0))
         } else {
             builder
         };
         let created = builder
-            .owner(&main)
+            .parent(&main)
             .map_err(|error| format!("无法绑定扩展窗口：{error}"))?
             .skip_taskbar(true)
             .focusable(options.focusable)
@@ -180,7 +184,7 @@ pub(crate) async fn show_extension_window(
     window
         .set_always_on_top(false)
         .map_err(|error| error.to_string())?;
-    if options.transparent {
+    if transparent {
         window
             .set_background_color(Some(Color(0, 0, 0, 0)))
             .map_err(|error| format!("无法设置扩展窗口透明背景：{error}"))?;

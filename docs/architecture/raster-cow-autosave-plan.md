@@ -174,6 +174,30 @@ Phase 0 可先独立交付，即使后续 COW 暂缓也能定位卡顿。阶段�
 
 D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macOS `cargo check` 已通过。下一步是短帧采样和真实桌面基线；跨时钟时间线、独立 trace 导出及写入审计仍待完成。测试结果不代表已测得或修复绘画卡顿。
 
+短帧采样已接入画布 pointerdown/move/up 路由入口。它分别记录 rAF 间隔、事件创建至路由入口的等待、该次同步路由耗时（包括被过滤的事件）。仅在显式采集、窗口可见且有焦点时运行；重新获得焦点后的第一帧只建时间锚点。每项上限 8192 个区间，溢出计数不进入分位数。关闭诊断丢弃本轮。两份定向测试共 18 项通过，尚无实机 A/B 数据。
+
+**实机采集入口（Tauri + Vite 开发构建）：** 在专用测试工程中固定设备刷新率，关闭自然恢复定时器，诊断选内存模式；先画一笔并抬笔，确保存在已提交的脏修订。每轮在 Web Inspector 控制台运行以下代码，把 `save` 依次设为 `false` / `true`，`hz` 改为实际固定刷新率。回到画布画同一段连续笔画；从画布按下时开始记录 3 秒，第 500 ms 执行对照动作。每轮前都要再产生脏修订；首次与暖 Worker 分组，交错顺序各重复至少 5 次。
+
+```js
+{
+  const save = false, hz = 60
+  const { startRasterSaveCapture } = await import('/src/core/raster-save-capture.ts')
+  const { useWorkspace } = await import('/src/store/workspace.ts')
+  const { runtimeDiagnosticSnapshot } = await import('/src/core/runtime-diagnostics.ts')
+  document.querySelector('canvas.stage-canvas').addEventListener('pointerdown', () => {
+    const capture = startRasterSaveCapture(hz, 3000)
+    const operation = new Promise((resolve, reject) => setTimeout(() => {
+      Promise.resolve(save ? useWorkspace.getState().autosaveDirty() : undefined).then(resolve, reject)
+    }, 500))
+    window.rasterRun = Promise.all([capture.finished, operation]).then(([data]) => ({
+      save, data, events: runtimeDiagnosticSnapshot().filter(e => data && e.monotonicMs >= data.summary.startTimeMs && /^(recovery\.|project\.encode\.worker)/.test(e.name))
+    }))
+  }, { capture: true, once: true })
+}
+```
+
+抬笔并等采集结束后读取 `await window.rasterRun`。`data.intervals` 是交替排列的 `[rendererStartMs, durationMs, …]`，可与 `copy` 的 `startTimeMs` 求区间交集；异步队列及 Worker 阶段时长不能当作 UI 阻塞区间。仅纳入无溢出、有帧和输入样本、未失焦（`segments === 1`）的轮次；B 组还须见到成功保存及 `copy` 阶段，A 组须没有保存。诊断环最多 200 条；缺事件的样本不作归因，改用现有完整诊断日志并在两组保持同一配置。保存原始样本至本地测试目录，不提交工程或现场日志。
+
 建议模块：`core/raster-storage/`（types、tile、directory、storage、mutation、read-region、adapters）、`core/document-snapshot/`（capture、lifecycle）、`core/project-worker-sync/`（protocol、upload-scheduler、cache-index）。保留 `runtime-raster.ts` 读取兼容层及既有 Worker client；Core 不依赖 React、Store 或 platform，Store 协调文档事务，平台层负责 IPC。诊断采用现有 core/platform 分层，测试和基准放邻近模块，不新建重复体系。
 
 ## 9. 测试与性能验收

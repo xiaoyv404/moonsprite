@@ -4,6 +4,7 @@ import { canvasTouchNavigationPorts } from './canvas-touch-navigation-ports'
 import { deviceTemporaryTool, deviceSampleUsesSecondary, rightClickToolEvent, deviceRightClickAction, penEraserToolEvent } from './canvas-device-tools'
 import { createCanvasTouchNavigation, type TouchNavigationPorts } from './canvas-touch-navigation'
 import { measureRuntimeDiagnostic } from '../core/runtime-diagnostics'
+import { captureRasterPointer } from '@/core/raster-save-capture'
 import { createRuntimeLatencyReporter, measureRuntimeStages, runtimeEventStartTime } from '@/core/runtime-diagnostic-stages'
 import { documentDiagnosticDetail } from '../core/document-diagnostics'
 import { useEffect, useRef } from 'react'
@@ -495,5 +496,5 @@ export function useCanvasDeviceRouter(ports: Ports) {
     else ports.draw()
     ports.syncPenCursor(event)
   }
-  return { pressureAdapterRef, wheelBrushSizePreviewRef, pointerDown, pointerMove, pointerUp, pointerCancel, pointerLostCapture, pointerLeave, pointerEnter }
+  return { pressureAdapterRef, wheelBrushSizePreviewRef, pointerDown: captureRasterPointer(pointerDown), pointerMove: captureRasterPointer(pointerMove), pointerUp: captureRasterPointer(pointerUp), pointerCancel, pointerLostCapture, pointerLeave, pointerEnter }
 }

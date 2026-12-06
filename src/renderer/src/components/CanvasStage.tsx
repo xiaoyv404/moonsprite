@@ -405,7 +405,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
   })
   const {
     brushPreviewCanvasRef,
-    brushPreviewDrawRef,
+    brushPreviewDrawRef, frameHoverRef,
     brushPreviewCompositeCacheRef,
     brushPreviewStackCacheRef,
     brushPreviewOverlaySupported,
@@ -877,7 +877,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
         moveLayerContentPreviewRef,
         autoSlicePreviewRef,
         publishedSelectionSizePreviewRef,
-        brushPreviewDrawRef,
+        brushPreviewDrawRef, frameHoverRef,
         publishedCanvasPreviewRef,
         moveLayerClickFlashTimerRef
       },

@@ -8,12 +8,38 @@ import { createCanvasPointerMove } from './canvas-pointer-move'
 import { useCanvasBrushOverlay } from './useCanvasBrushOverlay'
 import { publishCanvasPointerStatus } from './canvas-render-status'
 import { SELECTION_SIZE_PREVIEW_EVENT, type SelectionSizePreviewDetail } from './selection-size-preview-events'
+import { createFrameHoverPreview, frameHoverTool } from './canvas-frame-hover'
+import { DEFAULT_CHECKERBOARD_PREFERENCES } from '@/core/file-preferences'
+import { createCanvasPreviewPixels } from './canvas-render-preview-pixels'
+import { CanvasOverlayDamage } from './canvas-overlay-damage'
+import { renderCanvasBrush } from './canvas-render-brush'
+import { renderCanvasToolCursor } from './canvas-render-tool-cursor'
 
-afterEach(() => { cleanup(); useWorkspace.setState({ sessions: [], activeId: null }) })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); useWorkspace.setState({ sessions: [], activeId: null }) })
+
+function prepareHover(session: ReturnType<typeof sessionFromDocument>, input: CanvasInputState) {
+  const context = { save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), clearRect: vi.fn(), fillStyle: '',
+    fillRect: vi.fn(function(this: { fillStyle: string }, ..._rect: number[]) { return this.fillStyle }) }
+  const ctx = context as unknown as CanvasRenderingContext2D
+  const document = session.document, layer = document.layers[0]
+  const pixelPorts = { document, currentSession: session, currentActiveLayer: layer, context: ctx,
+    compositePointSamplerRef: { current: null }, compositeReplacementSamplerRef: { current: null },
+    isolatedLayerMask: null, previewOriginX: 0, previewOriginY: 0, view: session.view, deviceScale: { x: 1, y: 1 },
+    repeatCopies: [{ x: 0, y: 0, originX: 0, originY: 0, fromX: 0, fromY: 0, toX: document.width, toY: document.height }],
+    checkerboard: DEFAULT_CHECKERBOARD_PREFERENCES }
+  const pixels = createCanvasPreviewPixels(pixelPorts)
+  const base = { ...pixelPorts, ...pixels, session, inputRef: { current: input }, canRenderToolPreview: true, brushPreviewMode: 'full' as const,
+    fillKind: session.fillKind, symmetryCenter: { x: 64, y: 64 }, tilemapEditSelectionAtPoint: () => undefined, drag: null }
+  const cursor = base as unknown as Parameters<typeof renderCanvasToolCursor>[0]
+  const brush = { ...base, repeatedDocumentPointsAt: () => null, pointerOverCanvas: () => true, brushPreviewOverlaySupported: () => false,
+    brushPatternOrigin: (p: { x: number; y: number }) => p, snapBrushPointToGrid: (p: { x: number; y: number }) => ({ ...p, x: p.x + 3 }),
+    brushPreviewStackCacheRef: { current: null }, brushPreviewCompositeCacheRef: { current: null } } as unknown as Parameters<typeof renderCanvasBrush>[0]
+  return { owner: createFrameHoverPreview(pixelPorts, cursor, brush), context, ctx, reference() { renderCanvasToolCursor(cursor); renderCanvasBrush(brush) } }
+}
 
 it.each([
   ['hand', 'status'], ['zoom', 'status'], ['rotate', 'status'], ['move', 'status'], ['text', 'status'],
-  ['fill', 'main'], ['airbrush', 'main'], ['shape', 'main'], ['line', 'main'], ['selection', 'main'],
+  ['fill', 'overlay'], ['airbrush', 'main'], ['shape', 'overlay'], ['line', 'overlay'], ['selection', 'main'],
   ['pencil', 'overlay'], ['eraser', 'overlay'], ['smooth', 'overlay'], ['slice', 'main']
 ] as const)('%s hover keeps its visual owner (%s) through 30 positions', (tool, owner) => {
   const session = sessionFromDocument(createDocument('hover', 128, 128, 'rgba'))
@@ -26,6 +52,7 @@ it.each([
   const common = { session, inputRef: { current: input }, liveViewRef: { current: session.view }, scheduleDraw: main }
   const { result } = renderHook(() => useCanvasBrushOverlay({ ...common,
     brushPreviewMode: 'full', drawingBrushPreviewEnabled: true } as unknown as Parameters<typeof useCanvasBrushOverlay>[0]))
+  if (frameHoverTool(session, 'full')) result.current.frameHoverRef.current = prepareHover(session, input).owner
   const move = createCanvasPointerMove({ ...common, canvasRef: { current: canvas }, liveInputSession: () => session,
     pressureAdapterRef: { current: new PointerPressureAdapter() }, moveSymmetry: () => false, autoPanSelection: vi.fn(), updateCursor: cursor,
     lineConnectionPreviewActive: () => false, localPoint: (e: PointerEvent) => ({ x: e.clientX, y: e.clientY }),
@@ -43,6 +70,31 @@ it.each([
   expect(main).toHaveBeenCalledTimes(owner === 'main' ? 30 : 0)
   expect(overlay).toHaveBeenCalledTimes(owner === 'overlay' ? 30 : 0)
   if (owner !== 'main') expect(status.mock.results.map(r => r.value)).toEqual(xs)
+})
+
+it.each(['fill', 'shape', 'line'] as const)('matches %s main-frame pixel rectangles and colors, clearing prior damage', tool => {
+  vi.stubGlobal('Path2D', undefined)
+  const session = sessionFromDocument(createDocument('preview', 128, 128, 'rgba')), input = new CanvasInputState()
+  Object.assign(session, { tool, fillKind: 'bucket', brushSize: 5, primaryColor: { r: 155, g: 87, b: 3, a: 128 } })
+  session.view.zoom = 2
+  input.pointer.visible = true
+  const reference = prepareHover(session, input), overlay = prepareHover(session, input), damage = new CanvasOverlayDamage()
+  for (const x of [8, 26]) {
+    input.pointer.point = { x, y: 16 }
+    damage.clear(overlay.ctx, { width: 256, height: 256 })
+    reference.reference()
+    overlay.owner.draw(overlay.ctx, damage)
+    expect(overlay.context.fillRect.mock.calls).toEqual(reference.context.fillRect.mock.calls)
+    expect(overlay.context.fillRect.mock.results).toEqual(reference.context.fillRect.mock.results)
+    expect(overlay.context.fillRect.mock.calls.length).toBeGreaterThan(tool === 'line' ? 1 : 0)
+    const [left, top, width, height] = overlay.context.clearRect.mock.lastCall as unknown as number[]
+    if (x === 26) { expect(left).toBeLessThanOrEqual(16); expect(left + width).toBeGreaterThanOrEqual(18); expect(width).toBeLessThan(100); expect(top + height).toBeGreaterThanOrEqual(34) }
+    overlay.context.fillRect.mockClear(); reference.context.fillRect.mockClear()
+  }
+  input.pointer.visible = false
+  expect(overlay.owner.supports(session, input, session.view, 'full')).toBe(false)
+  input.pointer.visible = true; input.drag = { kind: 'draw', start: input.pointer.point, last: input.pointer.point }
+  expect(overlay.owner.supports(session, input, session.view, 'full')).toBe(false)
 })
 
 it('publishes changed coordinates without a draw or size and does not repeat an identical detail', () => {

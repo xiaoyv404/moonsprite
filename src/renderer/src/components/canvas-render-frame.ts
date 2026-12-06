@@ -4,6 +4,7 @@ import { drawBrushCaptureSurround } from './canvas-brush-capture-overlay'
 import { createCanvasBackground } from './canvas-render-background'
 import { prepareCanvasGuideOverlay } from './canvas-guide-overlay'
 import { renderCanvasContent } from './canvas-render-content'
+import { createFrameHoverPreview, frameHoverTool, type FrameHoverPreview } from './canvas-frame-hover'
 import { createCanvasPreviewPixels } from './canvas-render-preview-pixels'
 import { createCanvasTilePreview, publishCanvasTilePreview } from './canvas-render-tile-preview'
 import { createCanvasSelectionPaths } from './canvas-render-selection-paths'
@@ -105,6 +106,7 @@ export interface CanvasRenderContext {
     autoSlicePreviewRef: React.RefObject<import('@shared/types-selection').SelectionRect[] | null>
     publishedSelectionSizePreviewRef: React.RefObject<import('./selection-size-preview-events').SelectionSizePreviewDetail | null>
     brushPreviewDrawRef: React.RefObject<() => void>
+    frameHoverRef: React.RefObject<FrameHoverPreview | null>
     publishedCanvasPreviewRef: React.RefObject<import('@/core/canvas-preview-lifecycle').CanvasPreviewSnapshot | null>
     moveLayerClickFlashTimerRef: React.RefObject<number | null>
   }
@@ -279,7 +281,7 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     moveLayerContentPreviewRef,
     autoSlicePreviewRef,
     publishedSelectionSizePreviewRef,
-    brushPreviewDrawRef,
+    brushPreviewDrawRef, frameHoverRef,
     publishedCanvasPreviewRef,
     moveLayerClickFlashTimerRef
   } = frame.resources
@@ -360,6 +362,7 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
   const performanceProbe = window.__moonSpriteCanvasProbe
   const drawStartedAt = performance.now()
   const canvas = canvasRef.current
+  frameHoverRef.current = null
   if (!canvas) return
   // Ctrl+Alt is the brush-size modifier, while Ctrl alone is the temporary
   // move tool. Keep the real paint session during the modifier preview so
@@ -552,6 +555,8 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     inputRef
   })
   checkpoint('content')
+  const pixelPorts = { currentSession, compositePointSamplerRef, document: displayDocument, compositeReplacementSamplerRef,
+    isolatedLayerMask, currentActiveLayer, previewOriginX, previewOriginY, view, deviceScale, repeatCopies, checkerboard, context }
   const {
     activeLayer,
     compositePointSampler,
@@ -565,21 +570,7 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     previewPointKey,
     fillPreviewPixelRects,
     drawPreviewPixel
-  } = createCanvasPreviewPixels({
-    currentSession,
-    compositePointSamplerRef,
-    document: displayDocument,
-    compositeReplacementSamplerRef,
-    isolatedLayerMask,
-    currentActiveLayer,
-    previewOriginX,
-    previewOriginY,
-    view,
-    deviceScale,
-    repeatCopies,
-    checkerboard,
-    context
-  })
+  } = createCanvasPreviewPixels(pixelPorts)
   const { pendingTilesetTilePreview, queueTilesetTilePreview, drawTilemapEditPreviewTiles } = createCanvasTilePreview({
     document,
     repeatCopies,
@@ -768,7 +759,7 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     drawSelectionCursorCorners
   })
   checkpoint('overlays-selection-preview')
-  renderCanvasToolCursor({
+  const cursorPorts = {
     inputRef,
     sliceTool,
     currentSession,
@@ -787,7 +778,13 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     drawPreviewPixel,
     previewColorAt,
     drag
-  })
+  }
+  const separateHover = canRenderToolPreview && !drag && !viewPreviewActive && !rotated && !view.mirrored && !view.mirroredVertical &&
+    (view.tileRepeatMode ?? 'off') === 'off' && !currentActiveLayer.kind && !currentSession.activeLayerMaskId && !currentSession.temporaryBrushCapture &&
+    !currentSession.freeTransformActive && !currentSession.pendingPaste && !sliceTool && !temporaryMovePreviewActive && !brushSizeAdjustmentPreviewActive &&
+    !inputRef.current.spaceHeld && !inputRef.current.sampling && baseSession.tool === currentSession.tool && session.tool === currentSession.tool &&
+    guideContext !== context && frameHoverTool(currentSession, brushPreviewMode)
+  if (!separateHover) renderCanvasToolCursor(cursorPorts)
   publishCanvasTilePreview({
     drag,
     document,
@@ -851,7 +848,7 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     sampleCompositeForPreview,
     activeTheme
   })
-  renderCanvasBrush({
+  const brushPorts = {
     currentActiveLayer,
     currentSession,
     brushPreviewMode,
@@ -886,7 +883,9 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     brushPreviewCompositeCacheRef,
     previewColorAt,
     fillPreviewPixelRects
-  })
+  }
+  if (separateHover) frameHoverRef.current = createFrameHoverPreview(pixelPorts, cursorPorts, brushPorts)
+  else renderCanvasBrush(brushPorts)
   renderCanvasAirbrush({
     canRenderToolPreview,
     inputRef,
@@ -968,6 +967,7 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     compositePointSampler,
     checkerboard,
     displayContext,
+    statusGuideContext: separateHover ? guideContext : undefined,
     activeTheme,
     inputRef,
     currentSession,

@@ -25,6 +25,7 @@ export function renderCanvasStatus({
   compositePointSampler,
   checkerboard,
   displayContext,
+  statusGuideContext,
   activeTheme,
   inputRef,
   currentSession,
@@ -46,6 +47,7 @@ export function renderCanvasStatus({
   compositePointSampler: (x: number, y: number) => RgbaColor
   checkerboard: import('@/core/file-preferences').CheckerboardPreferences
   displayContext: CanvasRenderingContext2D
+  statusGuideContext?: import('./canvas-selection-renderer').RasterContext2D
   activeTheme: import('@/core/theme').ResolvedTheme
   inputRef: React.RefObject<import('@/core/canvas-input').CanvasInputState>
   currentSession: DocumentSession
@@ -74,19 +76,24 @@ export function renderCanvasStatus({
   }
   const statusBackgrounds = [statusBackgroundAt(72, statusBaselineY - 4)]
   if (view.mirrored || view.mirroredVertical) statusBackgrounds.push(statusBackgroundAt(92, statusBaselineY - 22))
-  displayContext.fillStyle = canvasStatusTextColor(
+  // A detached tool cursor paints above the document but below its status text and guides.
+  const statusContext = statusGuideContext ?? displayContext
+  statusContext.save()
+  if (statusGuideContext) statusContext.globalCompositeOperation = 'destination-over'
+  statusContext.fillStyle = canvasStatusTextColor(
     statusBackgrounds,
     activeTheme.variables['--theme-selection-outline-dark'],
     activeTheme.variables['--theme-selection-outline-light']
   )
-  displayContext.font = '12px ui-monospace, SFMono-Regular, Consolas, monospace'
+  statusContext.font = '12px ui-monospace, SFMono-Regular, Consolas, monospace'
   publishCanvasPointerStatus(inputRef.current, session, currentSession.shapeRatio, publishedSelectionSizePreviewRef)
-  displayContext.fillText(`${document.width} x ${document.height}`, 12, statusBaselineY)
+  statusContext.fillText(`${document.width} x ${document.height}`, 12, statusBaselineY)
   if (view.mirrored || view.mirroredVertical) {
     const mirrorLabel =
       view.mirrored && view.mirroredVertical ? t('canvas.mirror.both') : view.mirrored ? t('canvas.mirror.horizontal') : t('canvas.mirror.vertical')
-    displayContext.fillText(t('canvas.mirror.current', { label: mirrorLabel }), 12, statusBaselineY - 18)
+    statusContext.fillText(t('canvas.mirror.current', { label: mirrorLabel }), 12, statusBaselineY - 18)
   }
+  statusContext.restore()
   drawSelectionOverlay()
   brushPreviewDrawRef.current()
 }

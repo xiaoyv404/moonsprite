@@ -1,4 +1,5 @@
 import { brushPreviewNeedsComposite } from './canvas-brush-layer-preview'
+import type { FrameHoverPreview } from './canvas-frame-hover'
 import { canOverlayShiftPencil, drawShiftPencilOverlay, type ShiftOverlayConfig } from './canvas-shift-pencil-overlay'
 import { isWorkspaceResizing } from './workspace-resize'
 import { useEffect, useRef } from 'react'
@@ -36,10 +37,7 @@ interface Ports {
   readonly liveViewRef: import('react').RefObject<import('@shared/types-view').ViewState>
   readonly session: DocumentSession
   readonly stageSize: () => { width: number; height: number }
-  readonly stageDisplaySize: () => {
-    width: number
-    height: number
-  }
+  readonly stageDisplaySize: () => { width: number; height: number }
   readonly interfaceScale: import('@/core/file-preferences').UiScale
   readonly repeatedDocumentPointsAt: (
     clientX: number,
@@ -82,11 +80,10 @@ export function useCanvasBrushOverlay(ports: Ports) {
     const session = state.sessions.find((item) => item.document.id === ports.session.document.id) ?? ports.session
     return isToolAvailableForSession(session, session.tool)
   })
-  // The brush cursor is a transient overlay. Keeping it off the document
-  // canvas means pointer movement does not force a full layer composite.
   const brushPreviewCanvasRef = useRef<HTMLCanvasElement>(null)
   const damageRef = useRef(new CanvasOverlayDamage())
   const brushPreviewDrawRef = useRef<() => void>(() => {})
+  const frameHoverRef = useRef<FrameHoverPreview | null>(null)
   const brushPreviewRequestRef = useRef<number | null>(null)
   const brushPreviewCompositeCacheRef = useRef<BrushPreviewCompositeCache | null>(null)
   const brushPreviewStackCacheRef = useRef<BrushPreviewStackCache | null>(null)
@@ -106,6 +103,7 @@ export function useCanvasBrushOverlay(ports: Ports) {
       )
     )
       return false
+    if (frameHoverRef.current?.supports(currentSession, ports.inputRef.current, ports.liveViewRef.current, ports.brushPreviewMode)) return true
     if (currentSession.tool === 'selection' && currentSession.selectionKind === 'brush') {
       const drag = ports.inputRef.current.drag
       return !currentSession.freeTransformActive && (!drag || drag.kind === 'selection-brush') && ports.inputRef.current.pointer.visible && !ports.inputRef.current.spaceHeld && !ports.inputRef.current.sampling
@@ -164,6 +162,8 @@ export function useCanvasBrushOverlay(ports: Ports) {
     context.setTransform(deviceScale.x, 0, 0, deviceScale.y, 0, 0)
     damageRef.current.clear(context, overlay)
     if (!brushPreviewOverlaySupported(currentSession)) return
+    if (frameHoverRef.current?.supports(currentSession, ports.inputRef.current, ports.liveViewRef.current, ports.brushPreviewMode))
+      return frameHoverRef.current.draw(context, damageRef.current)
     const pointerLocation = ports.repeatedDocumentPointsAt(ports.inputRef.current.pointer.clientX, ports.inputRef.current.pointer.clientY)
     const point = pointerLocation?.local ?? ports.inputRef.current.pointer.point
     if (!point) return
@@ -384,13 +384,14 @@ export function useCanvasBrushOverlay(ports: Ports) {
   useEffect(
     () => () => {
       if (brushPreviewRequestRef.current !== null) window.cancelAnimationFrame(brushPreviewRequestRef.current)
+      frameHoverRef.current = null
       brushPreviewRequestRef.current = null
     },
     [ports.session.document.id]
   )
   return {
     brushPreviewCanvasRef,
-    brushPreviewDrawRef,
+    brushPreviewDrawRef, frameHoverRef,
     brushPreviewCompositeCacheRef,
     brushPreviewStackCacheRef,
     brushPreviewOverlaySupported,

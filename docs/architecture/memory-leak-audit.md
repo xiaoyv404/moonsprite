@@ -829,7 +829,7 @@ grep -rn "\.clear()\|truncate(\|\.remove(0)\|pop_front\|drain(" src-tauri/src --
 
 | 文件 | 用途 |
 |---|---|
-| `src/renderer/src/core/memory-leak-test.test.ts` | 模拟"越用越卡"历史场景；断言内存增长 < 50MB、RAF 泄漏 < 10 |
+| `src/renderer/src/core/resource-manager.test.ts` | 直接调用资源管理器，验证 RAF 跟踪、取消和重复释放 |
 | `src/renderer/src/store/memory-lifecycle.test.tsx` | 30+ 生命周期探针，使用 `globalCacheManager.snapshot().length` 断言提供者零增长 |
 | `src/renderer/src/core/performance-optimization-verification.test.ts` | 直接调用 `manager.checkMemoryPressure()`（:185）——**注意：这是压力 API 目前唯一的调用方，且位于测试内**，进一步佐证 F-01 |
 | `src/renderer/src/core/buffer-pool.test.ts` | `BufferPool` 的唯一使用方（:2,8,14,15,21,22），佐证 F-02 |

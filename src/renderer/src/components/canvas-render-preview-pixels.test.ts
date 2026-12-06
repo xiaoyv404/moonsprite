@@ -5,11 +5,11 @@ import { unboundedShapePreview } from '@/core/shape-preview'
 import { deviceAlignedPixelRect } from '@/core/canvas-render-plan'
 import { brushPreviewCoverage, canvasPreviewDisplayColor, createCanvasPreviewPixels } from './canvas-render-preview-pixels'
 
-it('draws a clipped opaque rotated outline in device-aligned rows and declines nonuniform previews', () => {
+it.each([1.25, 0.3])('draws clipped opaque outlines at zoom %s and declines nonuniform previews', zoom => {
   const document = createDocument('preview', 128, 128, 'rgba'), s = sessionFromDocument(document)
   Object.assign(s, { tool: 'shape', shapeKind: 'rectangle-outline', brushSize: 16, brushOpacity: 100 })
   const fillRect = vi.fn(), copy = { fromX: 3, fromY: 4, toX: 94, toY: 111, originX: 2.5, originY: 1.5, x: 0, y: 0 }
-  const deviceScale = { x: 2, y: 2 }, zoom = 1.25, bounds = { x: -4, y: 20, width: 110, height: 64 }, color = { r: 9, g: 18, b: 50, a: 255 }
+  const deviceScale = { x: 2, y: 2 }, bounds = { x: -4, y: 20, width: 110, height: 64 }, color = { r: 9, g: 18, b: 50, a: 255 }
   const { drawOpaqueShapeRows } = createCanvasPreviewPixels({ document, currentSession: s, currentActiveLayer: document.layers[0],
     compositePointSamplerRef: { current: null }, compositeReplacementSamplerRef: { current: null }, repeatCopies: [copy],
     deviceScale, view: { ...s.view, zoom }, context: { fillRect } } as unknown as Parameters<typeof createCanvasPreviewPixels>[0])
@@ -26,6 +26,9 @@ it('draws a clipped opaque rotated outline in device-aligned rows and declines n
   }
   expect(actual).toEqual(expected)
   expect(fillRect.mock.calls.length).toBeLessThanOrEqual(2*(copy.toY-copy.fromY))
+  fillRect.mockClear()
+  expect(drawOpaqueShapeRows({ x: 5, y: 10, width: 80, height: 75 }, 0, 0, color, null)).toBe(true)
+  expect(fillRect.mock.calls.length).toBe(4)
   expect(drawOpaqueShapeRows(bounds, 35, 6, { ...color, a: 127 }, null)).toBe(false)
   expect(drawOpaqueShapeRows(bounds, 35, 6, color, bounds)).toBe(false)
 })

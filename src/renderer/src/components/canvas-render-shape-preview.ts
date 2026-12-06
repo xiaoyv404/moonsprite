@@ -129,12 +129,13 @@ export function renderCanvasShapePreview({
     const shape = drag.previewTarget ?? shapeBounds(drag.start, drag.last, drag.constrain, session.shapeRatio)
     const angle = drag.previewAngle ?? 0
     const selection = paintSelectionForDrag(drag)
-    if (drawOpaqueShapeRows?.(shape, angle, shapeCornerRadius, drag.color ?? session.primaryColor, selection)) return
+    if (drawOpaqueShapeRows?.(shape, angle, shapeCornerRadius, drag.color ?? session.primaryColor, selection)) return 'shape-bands'
     drawShapeContourPreview(
       unboundedShapePreview(shape, session.shapeKind, angle, shapeCornerRadius, session.brushSize),
       drag.color ?? session.primaryColor,
       selection
     )
+    return 'shape-pixels'
   }
   if (canRenderToolPreview && drag && (drag.kind === 'freeform-shape' || drag.kind === 'polygon-shape')) {
     const color = drag.color ?? session.primaryColor

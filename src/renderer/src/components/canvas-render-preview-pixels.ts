@@ -216,7 +216,7 @@ export function createCanvasPreviewPixels({
         isolatedLayerMask || s.activeLayerMaskId || document.layers.length !== 1 || layer?.id !== currentActiveLayer.id ||
         !layer.visible || layer.kind || layer.groupId || layer.layerStyles || layer.clippingMask || layer.background || layer.opacity !== 1 || layer.blendMode !== 'normal' ||
         document.colorMode !== 'rgba' || (document.pixelFormat ?? 'rgba32') !== 'rgba32' || document.animation?.layerMasks?.length ||
-        repeatCopies.length !== 1 || (view.tileRepeatMode ?? 'off') !== 'off' || Math.min(deviceScale.x, deviceScale.y) * view.zoom < 1) return false
+         repeatCopies.length !== 1 || (view.tileRepeatMode ?? 'off') !== 'off') return false
       const rows = unboundedOutlineRows(bounds, s.shapeKind, angle, radius, s.brushSize)
       if (!rows) return false
       return fillOpaqueShapeRows(context, rows, copy, document.width, document.height, view.zoom, deviceScale,

@@ -238,6 +238,7 @@ export function renderCanvasFrame(frame: CanvasRenderContext): void {
   measureRuntimeStages('canvas.stage.draw', checkpoint => renderFrame(frame, checkpoint), () => {
     const session = frame.readSession()
     return { documentId: session.document.id, tool: session.tool, contentRevision: session.contentRevision,
+      ...(session.tool === 'shape' ? { shapeKind: session.shapeKind, strokeWidth: session.brushSize, layerCount: session.document.layers.length } : {}),
       zoom: frame.resources.liveViewRef.current.zoom, gesture: frame.resources.inputRef.current.drag?.kind ?? 'none',
       viewPreview: frame.resources.zoomPreviewStartRef.current !== null, timingScope: 'cpu-submit',
       width: session.document.width, height: session.document.height,
@@ -644,7 +645,8 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
   const drag = inputRef.current.drag
   const pendingGradient = pendingGradientFor(document.id)
   const deferredGradient = drag?.kind === 'gradient' || pendingGradient?.committing ? null : pendingGradient
-  renderCanvasShapePreview({
+  if (drag?.kind === 'shape') checkpoint('shape-prepare')
+  const shapePath = renderCanvasShapePreview({
     canRenderToolPreview,
     drag,
     session,
@@ -658,6 +660,7 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     curveDefaultControls,
     drawBrushPathPreview
   })
+  if (shapePath) checkpoint(shapePath)
   renderCanvasGradient({
     canRenderToolPreview: canRenderToolPreview || Boolean(deferredGradient),
     drag: deferredGradient?.drag ?? drag,

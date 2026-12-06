@@ -8,15 +8,18 @@ interface Span { y: number; left: number; right: number }
 
 /** Merge exact solid stamp footprints before visiting/compositing pixels. */
 export function solidBrushPathSpans(centers: readonly { x: number; y: number }[], size: number, shape: BrushShape,
-  angle: number, optimizedRotation: boolean, width: number, height: number): Span[] {
+  angle: number, optimizedRotation: boolean, width: number, height: number,
+  clip?: { fromX: number; fromY: number; toX: number; toY: number }): Span[] {
   const footprint = solidBrushPreviewRowSpans(size, shape, angle, optimizedRotation)
   const anchor = brushStampAnchor(size, null, angle, shape)
   const rows = new Map<number, Array<{ left: number; right: number }>>()
+  const x0 = Math.max(0, clip?.fromX ?? 0), x1 = Math.min(width, clip?.toX ?? width)
+  const y0 = Math.max(0, clip?.fromY ?? 0), y1 = Math.min(height, clip?.toY ?? height)
   for (const center of centers) for (const span of footprint) {
     const y = center.y - anchor.y + span.y
-    if (y < 0 || y >= height) continue
-    const left = Math.max(0, center.x - anchor.x + span.left)
-    const right = Math.min(width - 1, center.x - anchor.x + span.right)
+    if (y < y0 || y >= y1) continue
+    const left = Math.max(x0, center.x - anchor.x + span.left)
+    const right = Math.min(x1 - 1, center.x - anchor.x + span.right)
     if (left > right) continue
     const row = rows.get(y)
     if (row) row.push({ left, right })

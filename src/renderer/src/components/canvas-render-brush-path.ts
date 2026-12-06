@@ -153,6 +153,9 @@ export function createCanvasBrushPath({
       : null
     const originalTilePixels = new Map<string, Uint8ClampedArray>()
     const previewTilePixels = new Map<string, Uint8ClampedArray>()
+    // Clip covered pixels, not line endpoints: a wide stamp can enter the
+    // viewport even when its center never does. Tile edits also feed a tileset preview.
+    const clip = !tilemapTarget && repeatCopies.length === 1 && (view.tileRepeatMode ?? 'off') === 'off' ? repeatCopies[0] : undefined
     const previewFillRects: Array<{ pixelRect: { x: number; y: number; width: number; height: number }; sampleX: number; sampleY: number; color: RgbaColor }> =
       []
     const queuePreviewPixel = (pixelX: number, pixelY: number, color: RgbaColor): void => {
@@ -171,7 +174,7 @@ export function createCanvasBrushPath({
     if (!activeBrushImage && activeBrushTexture === 'solid' && !activeBrushDither?.enabled && exactSolidSpans
       && !hasSymmetry(session.symmetryAxes) && (view.tileRepeatMode ?? 'off') === 'off' && !tilemapTarget
       && Math.min(view.zoom * deviceScale.x, view.zoom * deviceScale.y) >= 1) {
-      const spans = solidBrushPathSpans(centers, session.brushSize, session.brushShape, previewAngle, optimizedRotationEnabled, document.width, document.height)
+      const spans = solidBrushPathSpans(centers, session.brushSize, session.brushShape, previewAngle, optimizedRotationEnabled, document.width, document.height, clip)
       visitSolidBrushPathColors(spans, selection, (x, y) => {
         const index = baseline ? layerIndexAt(activeLayer, x, y) : null
         const packed = index === null ? undefined : baseline?.get(index)
@@ -223,6 +226,7 @@ export function createCanvasBrushPath({
           const mapped = tileRepeatMappedPointForCopies(target, document.width, document.height, view.tileRepeatMode ?? 'off', true)
           if (!mapped) continue
           const { x: pixelX, y: pixelY } = mapped.local
+          if (clip && (pixelX < clip.fromX || pixelX >= clip.toX || pixelY < clip.fromY || pixelY >= clip.toY)) continue
           const index = pixelY * document.width + pixelX
           if (
             pixelX < 0 ||

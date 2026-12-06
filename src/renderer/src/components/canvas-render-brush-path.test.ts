@@ -53,7 +53,7 @@ const offscreenLines = [
 ]
 
 it.each(offscreenLines)('keeps the visible Shift-line pixels when $name', ({ from, to, size, selection: masked }) => {
-  for (const erase of [false, true]) for (const zoom of [1, 2]) {
+  for (const erase of [false, true]) for (const zoom of [0.5, 1, 2]) {
     const document = createDocument('Shift preview', 32, 24, 'rgba')
     const session = sessionFromDocument(document)
     Object.assign(session, { tool: erase ? 'eraser' : 'pencil', brushSize: size, brushShape: 'round', symmetryAxes: [] })
@@ -62,19 +62,20 @@ it.each(offscreenLines)('keeps the visible Shift-line pixels when $name', ({ fro
     const layer = getActiveLayer(document)
     const copy = { x: 0, y: 0, originX: -10 * zoom, originY: -6 * zoom, fromX: 10, fromY: 6, toX: 20, toY: 14 }
     const rendered = new Set<number>()
+    const sampled = new Set<number>()
     const { drawStrokePreview } = createCanvasBrushPath({
       session, currentSession: session, document, currentActiveLayer: layer, activeLayer: layer,
       activeBrushImage: null, activeBrushPreviewMode: 'paint', activeBrushTexture: 'solid', activeBrushDither: undefined,
       proceduralAntialiasStrength: 0, optimizedRotationEnabled: false, symmetryCenter: { x: 16, y: 12 }, balancedStraightLines: false,
       brushPatternOrigin: point => point, view: session.view, deviceScale: { x: 1, y: 1 }, repeatCopies: [copy],
       previewPixelPlacements: (x, y) => tileRepeatPreviewPlacements({ x, y }, 32, 24, 'off', [copy]),
-      previewColorAt: () => session.primaryColor, previewLayerColorAt: () => session.primaryColor,
+      previewColorAt: (x, y) => { sampled.add(y * 32 + x); return session.primaryColor }, previewLayerColorAt: () => session.primaryColor,
       drawTilemapEditPreviewTiles: () => false, queueTilesetTilePreview: () => {}, drawPreviewPixel: () => [],
       fillPreviewPixelRects: entries => {
         for (const entry of entries) {
           expect(entry.pixelRect.x).toBeGreaterThanOrEqual(0)
           expect(entry.pixelRect.x + entry.pixelRect.width).toBeLessThanOrEqual(10 * zoom)
-          for (let i = 0; i < entry.pixelRect.width / zoom; i++) rendered.add(entry.sampleY * 32 + entry.sampleX + i)
+          for (let i = 0; i < (zoom < 1 ? 1 : entry.pixelRect.width / zoom); i++) rendered.add(entry.sampleY * 32 + entry.sampleX + i)
         }
       }
     })
@@ -97,6 +98,7 @@ it.each(offscreenLines)('keeps the visible Shift-line pixels when $name', ({ fro
       if (readLayerColorAt(reference, referenceLayer, x, y).a > 0) expected.add(y * 32 + x)
     }
     expect(rendered).toEqual(expected)
+    expect(sampled).toEqual(expected)
     expect(layer.pixels.every(value => value === 0)).toBe(true)
   }
 })

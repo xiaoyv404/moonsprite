@@ -16,7 +16,11 @@ function deferred() {
 
 beforeEach(() => {
   localStorage.clear()
-  Object.defineProperty(window, 'moonSprite', { configurable: true, writable: true, value: { deleteRecovery: vi.fn(async () => {}) } as unknown as MoonSpriteApi })
+  Object.defineProperty(window, 'moonSprite', { configurable: true, writable: true, value: {
+    deleteRecovery: vi.fn(async () => {}),
+    readUsageStatistics: vi.fn(async () => null),
+    writeUsageStatistics: vi.fn(async () => {})
+  } as unknown as MoonSpriteApi })
   useWorkspace.setState({ sessions: [], activeId: null, dialog: null, message: null, recoveryRecords: [] })
 })
 afterEach(() => vi.restoreAllMocks())
@@ -119,6 +123,41 @@ it.each([true, false])('keeps a tab open until its pending save settles (success
   expect(useWorkspace.getState().sessions).toHaveLength(succeeds ? 0 : 1)
   expect(requestChoice).not.toHaveBeenCalled()
   if (!succeeds) expect(useWorkspace.getState().message).toBe('disk full')
+})
+
+it.each(['newer edits', 'canceled save'] as const)('keeps the tab and recovery when Save and Close encounters %s', async outcome => {
+  const document = openSaved(), writing = deferred(), started = deferred()
+  document.dirty = true
+  Object.assign(window.moonSprite, { writeRecovery: vi.fn(async () => {}) })
+  const flushHistory = vi.spyOn(history, 'flushLocalHistoryPersist').mockResolvedValue(undefined)
+  vi.spyOn(useWorkspace.getState(), 'requestDialog').mockResolvedValue('save')
+  vi.spyOn(files, 'saveDocumentFile').mockImplementation(async ({ getDocument }) => {
+    const revision = getDocument()!.revision
+    started.resolve()
+    await writing.promise
+    return outcome === 'canceled save' ? null : { filePath: document.filePath!, revision, setDocumentFilePath: true }
+  })
+
+  const closing = useWorkspace.getState().closeDocument(document.id)
+  await started.promise
+  if (outcome === 'newer edits') {
+    const layer = document.layers[0], edit = beginPixelEdit(layer.id)
+    recordPixel(document, layer, edit, 0, 0xff112233)
+    useWorkspace.getState().commitPixelEdit(edit, 'paint')
+  }
+  writing.resolve()
+  await closing
+  await waitForDocumentCloseTasks()
+
+  expect(useWorkspace.getState().sessions[0]?.document).toBe(document)
+  expect(document.dirty).toBe(true)
+  expect(window.moonSprite.deleteRecovery).not.toHaveBeenCalled()
+  if (outcome === 'newer edits') {
+    await vi.waitFor(() => expect(window.moonSprite.writeRecovery).toHaveBeenCalledTimes(1))
+    expect(useWorkspace.getState().message).toContain('仍未保存')
+  } else {
+    expect(flushHistory).not.toHaveBeenCalled()
+  }
 })
 
 it('includes tabs closed while the exit barrier is already waiting', async () => {

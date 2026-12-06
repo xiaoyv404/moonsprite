@@ -108,7 +108,7 @@ export function useAppWindowLifecycle() {
       flushRecordings: (sessions) => useWorkspace.getState().flushRecordings(sessions),
       confirm: (session) =>
         resolveDocumentClose(
-          session.document.dirty,
+          () => session.document.dirty,
           () => {
             useWorkspace.getState().setActive(session.document.id)
             return useWorkspace.getState().requestDialog({
@@ -122,7 +122,10 @@ export function useAppWindowLifecycle() {
               ]
             })
           },
-          () => useWorkspace.getState().saveActive()
+          () => {
+            useWorkspace.getState().setActive(session.document.id)
+            return useWorkspace.getState().saveActive()
+          }
         ),
       discardRecovery: (id) => useWorkspace.getState().discardRecovery(id),
       waitForDocumentCloses: waitForDocumentCloseTasks,

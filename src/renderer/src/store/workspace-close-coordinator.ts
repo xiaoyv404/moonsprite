@@ -4,14 +4,15 @@ export type DocumentCloseChoice = 'cancel' | 'discard' | 'save'
 
 /** Shared decision contract for a tab close and whole-application close. */
 export async function resolveDocumentClose(
-  dirty: boolean,
+  isDirty: () => boolean,
   requestChoice: () => Promise<string>,
   save: () => Promise<boolean>
 ): Promise<DocumentCloseChoice | 'clean'> {
-  if (!dirty) return 'clean'
+  if (!isDirty()) return 'clean'
   const choice = await requestChoice()
   if (choice === 'discard') return 'discard'
-  if (choice === 'save' && await save()) return 'save'
+  // A successful write can still leave newer edits (or recording frames) unsaved.
+  if (choice === 'save' && await save() && !isDirty()) return 'save'
   return 'cancel'
 }
 
@@ -47,16 +48,27 @@ export function createApplicationCloseCoordinator(ports: ApplicationClosePorts):
       // Flush before the dirty check: a produced frame that has not finished
       // encoding yet must reach the archive instead of being dropped on exit.
       await ports.flushRecordings(ports.sessions())
+      const discardedRevisions = new Map<DocumentSession, number>()
       for (const session of ports.sessions().filter((item) => item.document.dirty)) {
+        const revision = session.revision
         const choice = await ports.confirm(session)
         if (choice === 'cancel') return
-        if (choice === 'discard' && session.recoveryOriginId === null) await ports.discardRecovery(session.document.id)
+        if (choice === 'discard') discardedRevisions.set(session, revision)
       }
       await ports.waitForDocumentCloses()
       await ports.flushRecordings(ports.sessions())
       await Promise.all(ports.sessions().map(ports.flushHistory))
       await ports.waitForDocumentCloses()
       if (!await ports.waitForSaves()) return
+      const hasUnsavedChanges = (): boolean => ports.sessions().some(session =>
+        session.document.dirty && discardedRevisions.get(session) !== session.revision)
+      if (hasUnsavedChanges()) return
+      for (const session of ports.sessions()) {
+        if (discardedRevisions.get(session) === session.revision && session.recoveryOriginId === null) {
+          await ports.discardRecovery(session.document.id)
+        }
+      }
+      if (!await ports.waitForSaves() || hasUnsavedChanges()) return
       ports.approve()
       approved = true
     } catch (error) {

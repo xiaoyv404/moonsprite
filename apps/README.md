@@ -46,4 +46,4 @@ macOS 上的扩展附属窗口不使用 WKWebView 私有 API，会以不透明�
 
 ## 后续平台
 
-Android 和 iOS 的 full/trial 以及 macOS trial 均为 planned。Linux 没有受支持的应用目标。实际接入时增加该平台宿主、输入与文件适配、独立打包配置和测试，再修改状态。体验版限制应集中配置，共享核心算法无需复制。移动端适配与签名发布不因增加目标名称而自动完成。
+Android 和 iOS 的 full/trial 以及 macOS trial 均为 planned。Linux 尚不是受支持的应用目标；Ubuntu 24.04 x86_64 CI 目前只执行 Rust 编译检查，前端构建由共享 CI 步骤负责，不验证 Linux 桌面启动或安装。通过桌面与安装验收后再更新目标清单。体验版限制应集中配置，共享核心算法无需复制。移动端适配与签名发布不因增加目标名称而自动完成。

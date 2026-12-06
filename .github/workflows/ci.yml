@@ -2,22 +2,44 @@ name: MoonSprite CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  main-audit:
-    if: github.event_name == 'push'
-    runs-on: windows-latest
+  scope:
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      web: ${{ steps.scope.outputs.web }}
+      rust: ${{ steps.scope.outputs.rust }}
+      thumbnail: ${{ steps.scope.outputs.thumbnail }}
+      nix: ${{ steps.scope.outputs.nix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: scope
+        run: node scripts/ci-scope.mjs
+
+  main-audit:
+    needs: scope
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,9 +53,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:maintenance
+      - if: needs.scope.outputs.web == 'true'
+        run: pnpm exec vitest run src/renderer/src/platform/document-drop-service.test.ts
+      - if: needs.scope.outputs.web == 'true'
+        run: pnpm build:web
 
   windows:
-    if: github.event_name != 'push'
+    needs: scope
+    if: github.event_name != 'push' || github.ref == 'refs/heads/dev'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -48,56 +75,69 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - id: scope
-        run: node scripts/ci-scope.mjs
       - run: pnpm check:maintenance
-      - if: steps.scope.outputs.web == 'true'
+      - if: needs.scope.outputs.web == 'true'
         run: pnpm typecheck
-      - if: steps.scope.outputs.web == 'true'
+      - if: needs.scope.outputs.web == 'true'
         run: pnpm test
-      - if: steps.scope.outputs.rust == 'true' || steps.scope.outputs.thumbnail == 'true'
-        uses: dtolnay/rust-toolchain@stable
-      - if: steps.scope.outputs.rust == 'true' || steps.scope.outputs.thumbnail == 'true'
-        uses: Swatinem/rust-cache@v2
-      - if: steps.scope.outputs.thumbnail == 'true'
-        run: pnpm build:thumbnail
-      - if: steps.scope.outputs.rust == 'true'
-        run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
-      - if: steps.scope.outputs.rust == 'true'
-        run: cargo check --manifest-path src-tauri/Cargo.toml
-      - if: steps.scope.outputs.thumbnail == 'true'
-        run: cargo fmt --check --manifest-path src-tauri/thumbnail-provider/Cargo.toml
-      - if: steps.scope.outputs.web == 'true'
+      - if: needs.scope.outputs.web == 'true'
         run: pnpm build:web
+      - if: needs.scope.outputs.rust == 'true' || needs.scope.outputs.thumbnail == 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - if: needs.scope.outputs.rust == 'true' || needs.scope.outputs.thumbnail == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri -> target
+            src-tauri/thumbnail-provider -> target
+      # Tauri's Windows resource list includes the thumbnail DLL even for cargo check.
+      - if: needs.scope.outputs.rust == 'true' || needs.scope.outputs.thumbnail == 'true'
+        run: pnpm build:thumbnail
+      - if: needs.scope.outputs.rust == 'true'
+        run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
+      - if: needs.scope.outputs.rust == 'true'
+        run: cargo check --locked --manifest-path src-tauri/Cargo.toml
+      - if: needs.scope.outputs.thumbnail == 'true'
+        run: cargo fmt --check --manifest-path src-tauri/thumbnail-provider/Cargo.toml
 
+  # Without custom-protocol, Tauri uses devUrl and does not embed Vite assets.
   macos:
+    needs: scope
+    if: needs.scope.outputs.rust == 'true'
     runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11.9.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - id: scope
-        run: node scripts/ci-scope.mjs
-      - if: steps.scope.outputs.web == 'true' || steps.scope.outputs.rust == 'true'
-        run: pnpm install --frozen-lockfile
-      - if: steps.scope.outputs.web == 'true'
-        run: pnpm exec vitest run src/renderer/src/platform/document-drop-service.test.ts
-      - if: steps.scope.outputs.web == 'true' || steps.scope.outputs.rust == 'true'
-        run: pnpm build:web
-      - if: steps.scope.outputs.rust == 'true'
-        uses: dtolnay/rust-toolchain@stable
-      - if: steps.scope.outputs.rust == 'true'
-        uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-      - if: steps.scope.outputs.rust == 'true'
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --test timelapse_library
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --test timelapse_library
+
+  linux:
+    needs: scope
+    if: needs.scope.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential libssl-dev pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev \
+            libayatana-appindicator3-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: cargo check --locked --manifest-path src-tauri/Cargo.toml
+
+  nix:
+    needs: scope
+    if: needs.scope.outputs.nix == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - run: nix flake check --all-systems --no-build --no-write-lock-file

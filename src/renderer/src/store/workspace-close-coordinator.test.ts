@@ -75,9 +75,50 @@ describe('document and application close coordination', () => {
 
   it('uses the same save-failure and unknown-choice cancellation rule for both close paths', async () => {
     const save = vi.fn(async () => false)
-    expect(await resolveDocumentClose(true, async () => 'save', save)).toBe('cancel')
-    expect(await resolveDocumentClose(true, async () => 'unexpected', save)).toBe('cancel')
+    expect(await resolveDocumentClose(() => true, async () => 'save', save)).toBe('cancel')
+    expect(await resolveDocumentClose(() => true, async () => 'unexpected', save)).toBe('cancel')
     expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the application open when Save and Exit only persisted an older revision', async () => {
+    const p = ports(), session = sessionFromDocument(createDocument('newer edits', 2, 2, 'rgba'))
+    session.document.dirty = true
+    p.sessions = () => [session]
+    p.confirm = current => resolveDocumentClose(() => current.document.dirty, async () => 'save', async () => true)
+
+    await createApplicationCloseCoordinator(p)()
+
+    expect(p.cancel).toHaveBeenCalledTimes(1)
+    expect(p.approve).not.toHaveBeenCalled()
+    expect(p.discardRecovery).not.toHaveBeenCalled()
+    expect(p.flushHistory).not.toHaveBeenCalled()
+  })
+
+  it('checks for edits made after the initial dirty check before approving exit', async () => {
+    const p = ports(), session = sessionFromDocument(createDocument('late edit', 2, 2, 'rgba'))
+    session.document.dirty = false
+    p.sessions = () => [session]
+    p.flushHistory = vi.fn(async () => { session.document.dirty = true })
+
+    await createApplicationCloseCoordinator(p)()
+
+    expect(p.cancel).toHaveBeenCalledTimes(1)
+    expect(p.approve).not.toHaveBeenCalled()
+    expect(p.discardRecovery).not.toHaveBeenCalled()
+  })
+
+  it('does not discard recovery for edits newer than the discard decision', async () => {
+    const p = ports(), session = sessionFromDocument(createDocument('late edit', 2, 2, 'rgba'))
+    session.document.dirty = true
+    p.sessions = () => [session]
+    p.flushHistory = vi.fn(async () => { session.revision += 1 })
+
+    await createApplicationCloseCoordinator(p)()
+
+    expect(p.confirm).toHaveBeenCalledWith(session)
+    expect(p.cancel).toHaveBeenCalledTimes(1)
+    expect(p.approve).not.toHaveBeenCalled()
+    expect(p.discardRecovery).not.toHaveBeenCalled()
   })
 
   it('waits for history persistence and coalesces duplicate exit requests', async () => {

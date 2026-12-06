@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
   classifyValidationScope,
   getRendererCodeFiles,
@@ -12,7 +14,7 @@ import {
 test('文档修改不触发应用构建', () => {
   assert.deepEqual(
     classifyValidationScope(['docs/product/behavior.md']),
-    { files: ['docs/product/behavior.md'], full: false, web: false, rust: false, thumbnail: false, desktop: false },
+    { files: ['docs/product/behavior.md'], full: false, web: false, rust: false, thumbnail: false, desktop: false, nix: false },
   )
 })
 
@@ -57,11 +59,33 @@ test('Cargo integration tests resolve to their top-level targets, including nest
 })
 
 test('Tauri platform overlays trigger desktop validation', () => {
-  for (const platform of ['windows', 'macos', 'dev']) {
+  for (const platform of ['windows', 'macos', 'linux', 'dev']) {
     const scope = classifyValidationScope([`src-tauri/tauri.${platform}.conf.json`])
     assert.equal(scope.rust, true)
     assert.equal(scope.desktop, true)
     assert.equal(scope.thumbnail, false)
+  }
+})
+
+test('Windows 安装钩子触发桌面检查', () => {
+  const scope = classifyValidationScope(['src-tauri/windows/thumbnail-provider.nsh'])
+  assert.equal(scope.rust, true)
+  assert.equal(scope.desktop, true)
+})
+
+test('修改 Vite 使用的目标清单仅触发共享前端检查', () => {
+  assert.deepEqual(
+    classifyValidationScope(['apps/targets.json']),
+    { files: ['apps/targets.json'], full: false, web: true, rust: false, thumbnail: false, desktop: false, nix: false },
+  )
+})
+
+test('Flake 变更只触发 Nix 检查', () => {
+  for (const file of ['flake.nix', 'flake.lock']) {
+    assert.deepEqual(
+      classifyValidationScope([file]),
+      { files: [file], full: false, web: false, rust: false, thumbnail: false, desktop: false, nix: true },
+    )
   }
 })
 
@@ -79,15 +103,29 @@ test('手动完整验证覆盖所有范围', () => {
   const scope = classifyValidationScope([], { forceFull: true })
   assert.deepEqual(
     scope,
-    { files: [], full: true, web: true, rust: true, thumbnail: true, desktop: true },
+    { files: [], full: true, web: true, rust: true, thumbnail: true, desktop: true, nix: true },
   )
+})
+
+test('push 有基线时比较差异，基线缺失时使用完整范围', () => {
+  const cwd = fileURLToPath(new URL('..', import.meta.url))
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim()
+  const scopeForPush = (before) => execFileSync(process.execPath, ['scripts/ci-scope.mjs'], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GITHUB_EVENT_NAME: 'push', GITHUB_BASE_REF: '', GITHUB_EVENT_BEFORE: before, GITHUB_OUTPUT: '' },
+  })
+  assert.match(scopeForPush(head), /web=false, rust=false, thumbnail=false, desktop=false, nix=false/)
+  for (const before of ['', '0'.repeat(40), 'f'.repeat(40)]) {
+    assert.match(scopeForPush(before), /web=true, rust=true, thumbnail=true, desktop=true, nix=true/)
+  }
 })
 
 test('开发模式不让工程配置变化扩散到无关原生范围', () => {
   const scope = classifyValidationScope(['package.json'], { expandFull: false })
   assert.deepEqual(
     scope,
-    { files: ['package.json'], full: true, web: true, rust: false, thumbnail: false, desktop: false },
+    { files: ['package.json'], full: true, web: true, rust: false, thumbnail: false, desktop: false, nix: false },
   )
 })
 

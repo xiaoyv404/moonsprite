@@ -65,8 +65,10 @@ export function classifyValidationScope(files, { forceFull = false, expandFull =
   const normalizedFiles = [...new Set(files.map(normalize).filter(Boolean))]
   const full = forceFull || normalizedFiles.some((file) => FULL_VALIDATION_FILES.has(file))
   const expand = full && expandFull
+  const nix = expand || normalizedFiles.some((file) => file === 'flake.nix' || file === 'flake.lock')
   const web = expand || normalizedFiles.some((file) => (
     startsWithAny(file, ['src/renderer/', 'src/shared/'])
+    || file === 'apps/targets.json'
     || /^(package\.json|pnpm-lock\.yaml|vite\.config\.ts|vitest\.config\.ts|tsconfig(\.node|\.web)?\.json)$/.test(file)
   ))
   const thumbnail = expand || normalizedFiles.some((file) => file.startsWith('src-tauri/thumbnail-provider/'))
@@ -77,10 +79,11 @@ export function classifyValidationScope(files, { forceFull = false, expandFull =
       'src-tauri/capabilities/',
       'src-tauri/icons/',
       'src-tauri/resources/',
+      'src-tauri/windows/',
     ])
-    || /^src-tauri\/(Cargo\.(toml|lock)|build\.rs|tauri(?:\.(?:windows|macos|dev))?\.conf\.json)$/.test(file)
+    || /^src-tauri\/(Cargo\.(toml|lock)|build\.rs|tauri(?:\.(?:windows|macos|linux|dev))?\.conf\.json)$/.test(file)
   ))
   const desktop = expand || rust || normalizedFiles.some((file) => /scripts\/(desktop-regression|tauri-smoke|prepare-release)\.mjs$/.test(file))
 
-  return { files: normalizedFiles, full, web, rust, thumbnail, desktop }
+  return { files: normalizedFiles, full, web, rust, thumbnail, desktop, nix }
 }

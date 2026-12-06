@@ -576,15 +576,16 @@ export function createWorkspaceDocumentIoCommands({ get, set, recording, service
         set({ message: `${session.document.name}: ${error instanceof Error ? error.message : String(error)}` })
         return
       }
-      let discardClosedRecovery = !session.document.dirty && !preserveOpenedRecovery
-      const choice = await resolveDocumentClose(session.document.dirty, () => get().requestDialog({ title: tr('workspace.unsaved.title'), message: tr('workspace.unsaved.message', { name: session.document.name }), detail: isWebTrial() ? '保存会下载 .moonsprite 工程，请确认下载完成。' : tr('workspace.unsaved.detail'), choices: [{ id: 'cancel', label: tr('common.cancel'), tone: 'quiet' }, { id: 'discard', label: tr('app.discard'), tone: 'danger' }, { id: 'save', label: tr('common.save'), tone: 'primary' }] }), async () => {
+      const confirmedRevision = session.revision
+      const choice = await resolveDocumentClose(() => session.document.dirty, () => get().requestDialog({ title: tr('workspace.unsaved.title'), message: tr('workspace.unsaved.message', { name: session.document.name }), detail: isWebTrial() ? '保存会下载 .moonsprite 工程，请确认下载完成。' : tr('workspace.unsaved.detail'), choices: [{ id: 'cancel', label: tr('common.cancel'), tone: 'quiet' }, { id: 'discard', label: tr('app.discard'), tone: 'danger' }, { id: 'save', label: tr('common.save'), tone: 'primary' }] }), async () => {
         get().setActive(id)
         return get().saveActive()
       })
       if (choice === 'cancel') return
       if (!await waitForDocumentSaves(id)) return
-      if (choice === 'discard' && !preserveOpenedRecovery) discardClosedRecovery = true
-      discardClosedRecovery ||= !session.document.dirty && !preserveOpenedRecovery
+      const confirmedDiscard = choice === 'discard' && session.revision === confirmedRevision
+      if (session.document.dirty && !confirmedDiscard) return
+      const discardClosedRecovery = !preserveOpenedRecovery && (!session.document.dirty || confirmedDiscard)
       if (discardClosedRecovery) session.recoverySuppressed = true
       startDocumentCloseTask(session.document.filePath || session.document.sourceFilePath || id, async () => {
         await flushLocalHistoryPersist(window.moonSprite, session)

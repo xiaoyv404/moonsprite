@@ -104,20 +104,30 @@ it.each(['pencil', 'eraser'] as const)('keeps solid %s hover and drawing on the 
     scheduleBrushPreviewOverlay: scheduleOverlay, scheduleDraw, moveQuickSampling: () => false,
     strokeInput: { moveRaster: vi.fn(() => true) }
   } as unknown as Parameters<typeof createCanvasPointerMove>[0])
-  // A → B → C must each schedule the line canvas, not just the cursor.
+  session.lastPencilPoint = { x: 80, y: 128 }
+  Object.assign(session, { brushShape: 'round', brushOpacity: 100 })
+  const segment = vi.fn((from, to) => ({ from, to }))
+  Object.assign(ports, { shiftOverlay: { enabled: true, balanced: false, segment } })
   for (const clientX of [100, 120, 140]) {
     const event = { clientX, clientY: 128, ctrlKey: false, altKey: false, metaKey: false, shiftKey: true, buttons: 0, pointerId: 1, pointerType: 'mouse', pressure: 0 }
     move({ ...event, nativeEvent: event, currentTarget: canvas } as unknown as Parameters<typeof move>[0])
     expect(input.pointer.point.x).toBe(clientX)
+    if (tool === 'pencil') {
+      act(() => result.current.brushPreviewDrawRef.current())
+      expect(segment).toHaveBeenLastCalledWith(session.lastPencilPoint, { x: clientX, y: 128 })
+      expect(context.rect.mock.calls.some(([, , width]) => width > session.brushSize * session.view.zoom)).toBe(true)
+      context.rect.mockClear()
+    }
   }
-  expect(scheduleDraw).toHaveBeenCalledTimes(3)
-  expect(scheduleOverlay).not.toHaveBeenCalled()
+  expect(scheduleDraw).toHaveBeenCalledTimes(tool === 'pencil' ? 0 : 3)
+  expect(scheduleOverlay).toHaveBeenCalledTimes(tool === 'pencil' ? 3 : 0)
+  context.stroke.mockClear(); context.fill.mockClear(); scheduleOverlay.mockClear()
   input.shiftLinePreview = false
   const outside = { clientX: -5, clientY: 128, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, buttons: 1, pointerId: 1, pointerType: 'mouse', pressure: 0 }
   move({ ...outside, nativeEvent: outside, currentTarget: canvas } as unknown as Parameters<typeof move>[0])
   expect(input.pointer.point.x).toBe(-5)
   expect(scheduleOverlay).toHaveBeenCalledOnce()
-  expect(scheduleDraw).toHaveBeenCalledTimes(3)
+  expect(scheduleDraw).toHaveBeenCalledTimes(tool === 'pencil' ? 0 : 3)
   scheduleOverlay.mockClear()
   input.pointer.point = { x: 128, y: 128 }
   if (tool === 'pencil') {

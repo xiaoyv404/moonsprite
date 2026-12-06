@@ -698,7 +698,7 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     gradientLineColor,
     guideContext
   })
-  renderCanvasConnectedLine({
+  if (inputRef.current.shiftLinePreview && !brushPreviewOverlaySupported(currentSession)) renderCanvasConnectedLine({
     currentActiveLayer,
     currentSession,
     shiftLinePreviewEnabled,

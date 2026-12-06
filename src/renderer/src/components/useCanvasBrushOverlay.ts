@@ -1,4 +1,5 @@
 import { brushPreviewNeedsComposite } from './canvas-brush-layer-preview'
+import { canOverlayShiftPencil, drawShiftPencilOverlay, type ShiftOverlayConfig } from './canvas-shift-pencil-overlay'
 import { isWorkspaceResizing } from './workspace-resize'
 import { useEffect, useRef } from 'react'
 import type { RgbaColor } from '@shared/types-color'
@@ -25,6 +26,7 @@ import { canvasBrushHoverSize } from './canvas-brush-hover-size'
 import { BrushPreviewCompositeCache, BrushPreviewStackCache, brushAngleWithDynamics, brushBaseAngle } from './canvas-stage-helpers'
 import { createCompositeBrushPreviewColorAt, drawCompositeBrushPreviewPixels } from './canvas-brush-composite-preview'
 interface Ports {
+  readonly shiftOverlay: ShiftOverlayConfig
   readonly canvasRef: import('react').RefObject<HTMLCanvasElement | null>
   readonly inputRef: import('react').RefObject<CanvasInputState>
   readonly brushPreviewMode: import('@/core/file-preferences').BrushPreviewMode
@@ -33,10 +35,7 @@ interface Ports {
   readonly drawingBrushPreviewEnabled: boolean
   readonly liveViewRef: import('react').RefObject<import('@shared/types-view').ViewState>
   readonly session: DocumentSession
-  readonly stageSize: () => {
-    width: number
-    height: number
-  }
+  readonly stageSize: () => { width: number; height: number }
   readonly stageDisplaySize: () => {
     width: number
     height: number
@@ -93,9 +92,8 @@ export function useCanvasBrushOverlay(ports: Ports) {
   const brushPreviewStackCacheRef = useRef<BrushPreviewStackCache | null>(null)
   const brushPreviewOverlaySupported = (currentSession: DocumentSession): boolean => {
     if (currentSession.animationPlaying || !isToolAvailableForSession(currentSession, currentSession.tool)) return false
-    // Shift-connected strokes are rendered on the document canvas. Updating
-    // only this cursor overlay leaves the line frozen at the last full draw.
-    if (ports.inputRef.current.shiftLinePreview && (currentSession.tool === 'pencil' || currentSession.tool === 'eraser')) return false
+    if (ports.inputRef.current.shiftLinePreview && (currentSession.tool === 'pencil' || currentSession.tool === 'eraser') &&
+      (!ports.shiftOverlay?.enabled || ports.inputRef.current.drag || ports.liveViewRef.current.relativeLuminance || !canOverlayShiftPencil(currentSession))) return false
     if (
       !ports.inputRef.current.modifierBrushSize && ports.temporaryMoveActive?.(
         {
@@ -171,6 +169,8 @@ export function useCanvasBrushOverlay(ports: Ports) {
     if (!point) return
     const view = ports.liveViewRef.current
     const renderPlan = createCanvasRenderPlan(rect.width, rect.height, currentSession.document, view, ports.rotationIndicatorPosition, deviceScale)
+    if (ports.inputRef.current.shiftLinePreview && currentSession.tool === 'pencil')
+      drawShiftPencilOverlay(context, currentSession, point, ports.shiftOverlay, renderPlan, view.zoom, deviceScale, ports.optimizedRotationEnabled, damageRef.current)
     const selectionBrush = currentSession.tool === 'selection' && currentSession.selectionKind === 'brush'
     if (currentSession.tool === 'smooth' || selectionBrush) {
       const layer = activePaintLayer(currentSession)

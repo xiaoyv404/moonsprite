@@ -405,6 +405,8 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     brushPreviewOverlaySupported,
     scheduleBrushPreviewOverlay
   } = useCanvasBrushOverlay({
+    get shiftOverlay(): import('./canvas-shift-pencil-overlay').ShiftOverlayConfig { return { enabled: shiftLinePreviewEnabled && lineConnectionConfigured && !canvasResizePreviewRef.current, balanced: balancedStraightLines,
+      segment: (from, to) => resolveStraightLine(from, to, modifierActive({ ctrlKey: inputRef.current.ctrlHeld, metaKey: false, altKey: inputRef.current.altHeld, shiftKey: inputRef.current.shiftHeld }, 'constrainLineDirections')) } },
     get canvasRef() { return canvasRef },
     get inputRef() { return inputRef },
     get brushPreviewMode() { return brushPreviewMode },

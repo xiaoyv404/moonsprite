@@ -38,6 +38,30 @@ it('does not apply local-history patches through prototype keys', () => {
   expect(({} as Record<string, unknown>).polluted).toBeUndefined()
 })
 
+it.each(['rgba', 'indexed'] as const)('replays overlapping sub-pixel journal bytes relative to a %s subview', mode => {
+  const target = createDocument('subview', 2, 2, mode), layer = target.layers[0]
+  const storage = new Uint8Array(32).fill(7)
+  const offset = layer.format === 'rgba' ? 3 : 4
+  if (layer.format === 'rgba') layer.pixels = new Uint8ClampedArray(storage.buffer, offset, 16)
+  else layer.pixels = new Uint32Array(storage.buffer, offset, 4)
+  const source = target.animation!.cels[0]
+  assignRasterStorage(source.surface!, layer)
+  target.animation!.cels.push({ ...source, id: 'alias', linkedCelId: source.id, surface: undefined })
+  const path = ['animation', 'cels', '1', 'surface', 'pixels']
+  const entry = hydrateLocalHistoryDelta(target, {
+    patches: [
+      { path, offset: 3, before: Uint8Array.of(7,7,7), after: Uint8Array.of(10,11,12) },
+      { path, offset: 4, before: Uint8Array.of(11,12), after: Uint8Array.of(21,22) }
+    ], origins: { before: [{ x: -1, y: 2 }], after: [{ x: 1, y: 2 }] }, label: 'partial bytes', bytes: 10,
+    affectedLayerIds: [layer.id], invalidation: { kind: 'full' }, requiresAnimationSelectionNormalization: false
+  })
+  const expected = storage.slice(); expected.set([10,21,22], offset + 3)
+  entry.redo(); expect(storage).toEqual(expected)
+  entry.undo(); expect(storage).toEqual(new Uint8Array(32).fill(7))
+  expect(getLayerStorageOrigin(layer)).toEqual({ x: -1, y: 2 })
+  expect(layer.pixels).toBe(source.surface!.pixels)
+})
+
 it('keeps storage origins and computes canvas invalidation without counting the origin twice', () => {
   const before = createDocument('offset', 8, 8, 'rgba')
   before.layers[0].offsetX = 12; before.layers[0].offsetY = -3

@@ -7,9 +7,32 @@ import { ensureAnimationDocument } from '@/core/animation'
 import { useWorkspace } from './workspace'
 import { processAdjustmentPreview } from '@/core/adjustment-preview-processing'
 import { DEFAULT_APP_LOCALE } from '@/core/localization'
+import { restoreAdjustmentSnapshotRegions } from './workspace-history'
 
 const blue = normalizeGradientMap({ stops: [{ position: 0, color: { r: 0, g: 0, b: 255 } }, { position: 1, color: { r: 0, g: 0, b: 255 } }] })
 beforeEach(() => { localStorage.clear(); useWorkspace.setState({ sessions: [], activeId: null, message: null, dialog: null }) })
+
+it.each(['indexed', 'rgba'] as const)('clips %s preview restoration and rebinds the active projection when geometry drifts', mode => {
+  const document = createDocument('restore', 4, 3, mode), layer = getActiveLayer(document)
+  layer.offsetX = -1
+  layer.pixels.fill(17)
+  const store = useWorkspace.getState(); store.addSession(document)
+  const snapshot = store.captureActiveLayerAdjustmentSnapshot()!, session = useWorkspace.getState().sessions[0]
+  const rect = { x: -2, y: 1, width: 3, height: 4 }
+  layer.pixels.fill(88)
+  expect(restoreAdjustmentSnapshotRegions(session, snapshot, [rect])).toEqual([{ layerId: layer.id, rect: { x: -1, y: 1, width: 2, height: 2 } }])
+  const stride = mode === 'indexed' ? 1 : 4
+  for (let i = 0; i < layer.pixels.length; i++) {
+    const p = Math.floor(i / stride)
+    expect(layer.pixels[i]).toBe(p >= 4 && p % 4 < 2 ? 17 : 88)
+  }
+  layer.offsetX++
+  expect(restoreAdjustmentSnapshotRegions(session, snapshot, [rect])).toBeNull()
+  expect(layer.offsetX).toBe(-1)
+  expect(document.animation!.cels[0].surface!.pixels).toBe(layer.pixels)
+  expect(layer.pixels).not.toBe(snapshot.layers[0].pixels)
+  expect(layer.pixels.every(value => value === 17)).toBe(true)
+})
 
 it('creates, previews, masks, undoes and deletes an adjustment layer', async () => {
   const document = createDocument('adjustment layer', 1, 1, 'rgba')

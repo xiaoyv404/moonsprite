@@ -1,5 +1,5 @@
-import type { RasterLayer } from '@shared/types-layer'
-import { markLayerContentChanged } from './document-model'
+import type { AnimationCelSurface } from '@shared/types-animation'
+import { markRasterSurfaceContentChanged } from './document-model'
 import { lazyRuntimeRasterForSurface, readSurfacePackedLocal } from './runtime-raster'
 
 /** Storage-local, already normalized words. Never hands a writable view to its caller. */
@@ -9,25 +9,36 @@ export interface PackedRasterEdit {
   fillRow(start: number, length: number, value: number): void
   /** Copy native-format pixels from caller-owned storage. All offsets are in pixels. */
   copyRow(start: number, source: Uint32Array | Uint8ClampedArray, sourceStart: number, count: number): void
+  /** Legacy journal offsets are bytes relative to the target view, not its buffer. */
+  copyBytes(offset: number, source: Uint8Array): void
+}
+
+/** Adopt a caller-owned view. Geometry may be restored by an adjacent journal patch. */
+export function replaceRasterPixels(surface: AnimationCelSurface, pixels: unknown): void {
+  // Reopened journals and structured clones need not share this realm's constructors.
+  const tag = ArrayBuffer.isView(pixels) ? Object.prototype.toString.call(pixels) : ''
+  if (surface.format === 'rgba' && tag === '[object Uint8ClampedArray]') surface.pixels = pixels as Uint8ClampedArray
+  else if (surface.format === 'indexed' && tag === '[object Uint32Array]') surface.pixels = pixels as Uint32Array
+  else throw new TypeError('Raster replacement format mismatch')
+  delete surface.runtimeRaster
 }
 
 /** Synchronous legacy backend. Changes are immediately visible to linked cels and
  * history; this is a write boundary, not an abortable transaction. */
-export function withPackedRasterEdit<T>(layer: RasterLayer, action: (edit: PackedRasterEdit) => T): T {
+export function withPackedRasterEdit<T>(layer: AnimationCelSurface, action: (edit: PackedRasterEdit) => T): T {
   let active = true, writing = false
   let words: Uint32Array | null = null, bytes: Uint8ClampedArray | null = null
   const bind = () => {
-    const pixels = layer.pixels
-    words = pixels instanceof Uint32Array ? pixels : pixels.byteOffset % 4 === 0
-      ? new Uint32Array(pixels.buffer, pixels.byteOffset, pixels.length / 4) : null
-    bytes = pixels instanceof Uint8ClampedArray ? pixels : null
+    bytes = layer.format === 'rgba' ? layer.pixels : null
+    words = layer.format === 'indexed' ? layer.pixels : bytes && bytes.byteOffset % 4 === 0
+      ? new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4) : null
   }
   if (!lazyRuntimeRasterForSurface(layer)) bind()
   const check = () => { if (!active) throw new Error('Packed raster edit has ended') }
   const beginWrite = () => {
     check()
     if (writing) return
-    markLayerContentChanged(layer)
+    markRasterSurfaceContentChanged(layer)
     bind() // A backend may detach on first write: do not reuse the read view.
     writing = true
   }
@@ -62,14 +73,22 @@ export function withPackedRasterEdit<T>(layer: RasterLayer, action: (edit: Packe
         check()
         if (count === 0) return
         const indexed = layer.format === 'indexed', stride = indexed ? 1 : 4
-        if (indexed !== (source instanceof Uint32Array)) throw new TypeError('Raster patch format mismatch')
+        if (source.BYTES_PER_ELEMENT !== (indexed ? 4 : 1)) throw new TypeError('Raster patch format mismatch')
         if (!Number.isSafeInteger(start) || !Number.isSafeInteger(sourceStart) || !Number.isSafeInteger(count) ||
           start < 0 || start >= layer.width * layer.height || count < 0 || count > layer.width - start % layer.width ||
           sourceStart < 0 || sourceStart + count > source.length / stride) throw new RangeError('Raster patch outside row')
         beginWrite()
         const from = sourceStart * stride, end = from + count * stride
-        if (source instanceof Uint32Array) words!.set(source.subarray(from, end), start)
+        if (indexed) words!.set(source.subarray(from, end), start)
         else bytes!.set(source.subarray(from, end), start * stride)
+      },
+      copyBytes(offset, source) {
+        check()
+        if (!Number.isSafeInteger(offset) || offset < 0 || !ArrayBuffer.isView(source) || source.BYTES_PER_ELEMENT !== 1 || offset + source.length > layer.pixels.byteLength) throw new RangeError('Raster byte patch outside storage')
+        if (!source.length) return
+        beginWrite()
+        const target = bytes ?? words!
+        new Uint8Array(target.buffer, target.byteOffset, target.byteLength).set(source, offset)
       }
     })
   } finally { active = false; words = null; bytes = null }

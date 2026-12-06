@@ -5,6 +5,7 @@ import { type HistoryEntry, type ContentInvalidationHint } from './history'
 import { getLayerStorageOrigin, markLayerContentChanged, markRasterSurfaceContentChanged, setLayerStorageOrigin } from './document-model'
 import { detachRuntimeRaster, lazyRuntimeRasterForSurface, rehydrateRuntimeRasterDocument } from './runtime-raster'
 import { projectHistoryAnimationFrame, resolveAnimationCel } from './animation'
+import { replaceRasterPixels, withPackedRasterEdit } from './raster-packed-edit'
 
 export function prepareHistoryDocument(source: SpriteDocument): SpriteDocument {
   for (const layer of source.layers) if (layer.runtimeRaster) detachRuntimeRaster(layer)
@@ -168,19 +169,24 @@ export function hydrateLocalHistoryDelta(target: SpriteDocument, delta: LocalHis
   const { patches, origins, ...metadata } = delta
   const affected = new Set(delta.affectedLayerIds)
   const resolve = (root: unknown, path: Path): unknown => {
-    // Project decoding removes redundant surfaces from linked cels. Older
-    // compact journals may still name that alias; write its canonical storage.
-    if (root === target && path.length === 5 && path[0] === 'animation' && path[1] === 'cels' && path[3] === 'surface' && path[4] === 'pixels') {
-      const timeline = target.animation, cel = timeline?.cels[Number(path[2])]
-      if (timeline && cel?.linkedCelId && !cel.surface) {
-        const surface = resolveAnimationCel(timeline, cel)?.surface
-        if (surface) return surface.pixels
-      }
-    }
     return path.reduce<unknown>((value, key) => {
       if (!value || typeof value !== 'object' || !Object.hasOwn(value, key)) throw new Error(`本地历史记录包含无效路径：${path.join('.')}`)
       return (value as Record<string, unknown>)[key]
     }, root)
+  }
+  const rasterAt = (path: Path): AnimationCelSurface | null => {
+    if (path.at(-1) !== 'pixels') return null
+    if (path.length === 3 && path[0] === 'layers') return target.layers[Number(path[1])] ?? null
+    if (path.length !== 5 || path[0] !== 'animation') return null
+    const timeline = target.animation, i = Number(path[2])
+    if (!timeline) return null
+    if (path[1] === 'cels' && path[3] === 'surface') {
+      const cel = timeline.cels[i]
+      // Old compact journals may name a linked surface omitted by project decoding.
+      return cel?.surface ?? (cel && resolveAnimationCel(timeline, cel)?.surface) ?? null
+    }
+    if ((path[1] === 'layerMasks' || path[1] === 'groupMasks') && path[3] === 'mask') return timeline[path[1]]?.[i]?.mask ?? null
+    return null
   }
   const apply = (side: 'before' | 'after'): void => {
     if (delta.celTarget) {
@@ -188,6 +194,19 @@ export function hydrateLocalHistoryDelta(target: SpriteDocument, delta: LocalHis
       if (!cel || cel.id !== delta.celTarget.id || cel.layerId !== delta.celTarget.layerId || cel.frameId !== delta.celTarget.frameId) throw new Error('本地历史 cel 与工程不一致。')
     }
     const changedBuffers = new Set<ArrayBufferLike>()
+    const marked = new Set<AnimationCelSurface>()
+    let surface: AnimationCelSurface | null = null
+    const pending: Patch[] = []
+    const flush = () => {
+      if (!surface) return
+      withPackedRasterEdit(surface, edit => {
+        for (const patch of pending) edit.copyBytes(patch.offset!, patch[side] as Uint8Array)
+      })
+      changedBuffers.add(surface.pixels.buffer)
+      marked.add(surface)
+      surface = null
+      pending.length = 0
+    }
     // Committed fill runs may overlap: undo must reverse their write order,
     // including after the delta has been persisted and reopened.
     for (let step = 0; step < patches.length; step++) {
@@ -195,24 +214,28 @@ export function hydrateLocalHistoryDelta(target: SpriteDocument, delta: LocalHis
       if (!isSafePath(patch.path) || patch.aliases?.some((path) => !isSafePath(path))) continue
       if (patch.offset !== undefined) {
         for (const path of patch.aliases ?? [patch.path]) {
+          const next = rasterAt(path)
+          if (next !== surface) flush()
+          if (next) { surface = next; pending.push(patch); continue }
           const view = resolve(target, path) as ArrayBufferView
           new Uint8Array(view.buffer, view.byteOffset, view.byteLength).set(patch[side] as Uint8Array, patch.offset)
           changedBuffers.add(view.buffer)
         }
-      } else if (patch.aliases) {
-        const value = structuredClone(patch[side])
-        for (const path of patch.aliases) {
+      } else {
+        flush() // geometry and replacements take effect at their original journal position
+        const value = patch.aliases ? structuredClone(patch[side]) : patch[side]
+        for (const path of patch.aliases ?? [patch.path]) {
+          const raster = rasterAt(path)
+          if (raster) { replaceRasterPixels(raster, value); continue }
           const parent = resolve(target, path.slice(0, -1)) as Record<string, unknown>
           parent[path.at(-1)!] = value
         }
-      } else {
-        const parent = resolve(target, patch.path.slice(0, -1)) as Record<string, unknown>
-        parent[patch.path.at(-1)!] = patch[side]
       }
     }
-    // Byte writes bypass the normal brush writer, so explicitly invalidate its caches.
-    for (const cel of target.animation?.cels ?? []) if (cel.surface && !lazyRuntimeRasterForSurface(cel.surface) && changedBuffers.has(cel.surface.pixels.buffer)) markRasterSurfaceContentChanged(cel.surface)
-    for (const layer of target.layers) if (affected.has(layer.id) || (!lazyRuntimeRasterForSurface(layer) && changedBuffers.has(layer.pixels.buffer))) markLayerContentChanged(layer)
+    flush()
+    // Other legacy views can still alias the same backing buffer, even at different offsets.
+    for (const cel of target.animation?.cels ?? []) if (cel.surface && !marked.has(cel.surface) && !lazyRuntimeRasterForSurface(cel.surface) && changedBuffers.has(cel.surface.pixels.buffer)) markRasterSurfaceContentChanged(cel.surface)
+    for (const layer of target.layers) if (!marked.has(layer) && (affected.has(layer.id) || (!lazyRuntimeRasterForSurface(layer) && changedBuffers.has(layer.pixels.buffer)))) markLayerContentChanged(layer)
     if (delta.celTarget) projectHistoryAnimationFrame(target)
     else target.layers.forEach((layer, index) => setLayerStorageOrigin(layer, origins[side][index]))
   }

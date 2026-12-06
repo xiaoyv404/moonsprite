@@ -41,7 +41,14 @@ const ensureProjectEncodeWorker = (): Worker => {
     pendingProjectEncodes.delete(event.data.id)
     clearTimeout(request.timeout)
     if (event.data.result) {
-      if (event.data.result.diagnosticTiming) request.diagnostic?.mark('worker-encode', { domain: 'worker', timing: 'sync', ...event.data.result.diagnosticTiming })
+      const timing = event.data.result.diagnosticTiming
+      if (timing && request.diagnostic) {
+        const { workerTimeOriginMs, ...stages } = timing
+        // Convert Worker-relative starts with the two High Resolution Time origins.
+        const offset = (workerTimeOriginMs ?? NaN) - performance.timeOrigin
+        request.diagnostic.mark('worker-encode', { domain: 'worker', timing: 'sync', ...stages,
+          workerToRendererOffsetMs: Number.isFinite(offset) ? offset : null })
+      }
       request.diagnostic?.finish('ok', {
         outputBytes: event.data.result.data.byteLength
       })

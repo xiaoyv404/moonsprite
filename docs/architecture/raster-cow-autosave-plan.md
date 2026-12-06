@@ -198,6 +198,10 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 抬笔并等采集结束后读取 `await window.rasterRun`。`data.intervals` 是交替排列的 `[rendererStartMs, durationMs, …]`，可与 `copy` 的 `startTimeMs` 求区间交集；异步队列及 Worker 阶段时长不能当作 UI 阻塞区间。仅纳入无溢出、有帧和输入样本、未失焦（`segments === 1`）的轮次；B 组还须见到成功保存及 `copy` 阶段，A 组须没有保存。诊断环最多 200 条；缺事件的样本不作归因，改用现有完整诊断日志并在两组保持同一配置。保存原始样本至本地测试目录，不提交工程或现场日志。
 
+**离线导出：** 将 `JSON.stringify(await window.rasterRun)` 的内容保存为本地 `run.json`，在仓库根目录运行 `node scripts/raster-save-report.mjs run.json 新目录 --native`。每轮一个新目录，不覆写已有结果。`raster-save-summary.json` 包含采样分位数、复制字节与重叠帧间隔；`raster-save-trace.json` 使用 Chrome Trace Event 格式，可在本地 Perfetto 中读取。桌面 B 组缺少同一保存 ID 的原生摘要时命令返回非零，仍保留报告供排查；浏览器样本不加 `--native`。新采集的 Worker 阶段按 `worker.timeOrigin - renderer.timeOrigin` 平移，对照消息发出/响应到达边界做合理性检查；旧样本没有时钟证据，只报告时长。Rust 仍只报告时长。轨道编号为展示用编号，不是系统线程 ID。
+
+**已有证据：** Chromium 前台、1024² 单层 RGBA、首次/暖保存 A/B 各 5 轮（共 20 轮），10 次保存每次复制 4 MiB，复制耗时 0.5–1.2 ms，与复制重叠的帧为 15.7–17.2 ms。最大 482.4 ms 帧出现在无保存对照，原因未定位。20 个已有样本均已成功离线导出。该小工程结果不能替代 Tauri 多图层基线；桌面采样仍需记录构建、设备、输入及显示配置并检查原生摘要。
+
 建议模块：`core/raster-storage/`（types、tile、directory、storage、mutation、read-region、adapters）、`core/document-snapshot/`（capture、lifecycle）、`core/project-worker-sync/`（protocol、upload-scheduler、cache-index）。保留 `runtime-raster.ts` 读取兼容层及既有 Worker client；Core 不依赖 React、Store 或 platform，Store 协调文档事务，平台层负责 IPC。诊断采用现有 core/platform 分层，测试和基准放邻近模块，不新建重复体系。
 
 ## 9. 测试与性能验收

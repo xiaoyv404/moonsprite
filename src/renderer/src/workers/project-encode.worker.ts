@@ -24,7 +24,9 @@ scope.onmessage = (event): void => {
     rehydrateRuntimeRasterDocument(payload.document)
     const rehydrateMs = payload.diagnosticTiming ? performance.now() - start : 0
     const result = encodeProjectWorkerPayload(payload)
-    if (result.diagnosticTiming) result.diagnosticTiming.rehydrateMs = rehydrateMs
+    if (result.diagnosticTiming) Object.assign(result.diagnosticTiming, {
+      workerTimeOriginMs: performance.timeOrigin, rehydrateStartMs: start, rehydrateMs
+    })
     scope.postMessage({ id, result }, [result.data.buffer])
   } catch (error) {
     scope.postMessage({ id, error: error instanceof Error ? error.message : String(error) }, [])

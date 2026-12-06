@@ -92,7 +92,7 @@ describe('project save worker transport', () => {
       expect(start?.detail.saveId).toBe('test-save')
       const stages = events.filter(event => event.kind === 'operation-stage' && event.detail.operationId === start?.detail.operationId)
       expect(stages.find(event => event.detail.stage === 'copy')?.detail).toMatchObject({ copiedBytes: expected, domain: 'renderer', timing: 'sync' })
-      expect(stages.find(event => event.detail.stage === 'worker-encode')?.detail).toMatchObject({ domain: 'worker', resourcesMs: expect.any(Number), zipMs: expect.any(Number), rehydrateMs: expect.any(Number) })
+      expect(stages.find(event => event.detail.stage === 'worker-encode')?.detail).toMatchObject({ domain: 'worker', resourcesMs: expect.any(Number), zipMs: expect.any(Number), rehydrateMs: expect.any(Number), rehydrateStartMs: expect.any(Number), resourcesStartMs: expect.any(Number), zipStartMs: expect.any(Number), workerToRendererOffsetMs: expect.any(Number) })
       expect(surfacePixelsMaterialized(document.layers[0])).toBe(false)
       setRuntimeDiagnosticCollection(false)
       events.length = 0

@@ -154,7 +154,7 @@ export function encodeProjectWorkerPayload(payload: ProjectEncodeWorkerPayload):
     const data = zipSync(createProjectZipEntries(files), { level: payload.compressionLevel })
     return {
       data,
-      ...(payload.diagnosticTiming ? { diagnosticTiming: { resourcesMs, zipMs: performance.now() - zipStarted } } : {}),
+      ...(payload.diagnosticTiming ? { diagnosticTiming: { resourcesStartMs: resourcesStarted, resourcesMs, zipStartMs: zipStarted, zipMs: performance.now() - zipStarted } } : {}),
       sourcePath: null,
       reusableEntries: [],
       baseline: { resources: [] }
@@ -197,7 +197,7 @@ export function encodeProjectWorkerPayload(payload: ProjectEncodeWorkerPayload):
   })
   return {
     data,
-    ...(payload.diagnosticTiming ? { diagnosticTiming: { resourcesMs, zipMs } } : {}),
+    ...(payload.diagnosticTiming ? { diagnosticTiming: { resourcesStartMs: resourcesStarted, resourcesMs, zipStartMs: incrementalZipStarted, zipMs } } : {}),
     sourcePath: baseline?.sourcePath ?? null,
     reusableEntries,
     baseline: { resources: baselineResources, preview }

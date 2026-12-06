@@ -35,7 +35,7 @@ export function getWindowsFileNameError(value: string, locale: AppLocale = DEFAU
   return null
 }
 
-export function NewDocumentDialog({ open, presets = DEFAULT_DOCUMENT_SIZE_PRESETS, onClose, onCreate }: { open: boolean; presets?: readonly DocumentSizePreset[]; onClose: () => void; onCreate: (name: string, width: number, height: number, mode: ColorMode, recordDrawing: boolean) => void }) {
+export function NewDocumentDialog({ open, presets = DEFAULT_DOCUMENT_SIZE_PRESETS, onClose, onCreate }: { open: boolean; presets?: readonly DocumentSizePreset[]; onClose: () => void; onCreate: (name: string, width: number, height: number, mode: ColorMode, recordDrawing: boolean) => Promise<void> }) {
   const { locale, t } = useI18n()
   const [name, setName] = useState(() => t('newDocument.untitled'))
   const [width, setWidth] = useState(64)
@@ -43,13 +43,19 @@ export function NewDocumentDialog({ open, presets = DEFAULT_DOCUMENT_SIZE_PRESET
   const [mode, setMode] = useState<ColorMode>('rgba')
   const [recordDrawing, setRecordDrawing] = useState(() => loadEditorPreferences().timelapseRecordingEnabled)
   const [nameError, setNameError] = useState<string | null>(null)
+  const [createError, setCreateError] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+  const inFlight = useRef(false)
   const [savedPresets, setSavedPresets] = useState(loadNewDocumentPresets)
   const [presetName, setPresetName] = useState('')
   const [presetMessage, setPresetMessage] = useState('')
   const manualSizeChangedRef = useRef(false)
 
   useEffect(() => {
-    if (open) setRecordDrawing(loadEditorPreferences().timelapseRecordingEnabled)
+    if (open) {
+      setRecordDrawing(loadEditorPreferences().timelapseRecordingEnabled)
+      setCreateError(null)
+    }
   }, [open])
 
   useEffect(() => {
@@ -90,16 +96,27 @@ export function NewDocumentDialog({ open, presets = DEFAULT_DOCUMENT_SIZE_PRESET
     setPresetName('')
     setPresetMessage('')
   }
-  const submit = (event: React.FormEvent): void => {
+  const submit = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault()
+    if (inFlight.current) return
     const nextName = name || t('newDocument.untitled')
     const error = getWindowsFileNameError(nextName, locale)
     if (error) {
       setNameError(error)
       return
     }
-    onCreate(nextName, width, height, mode, recordDrawing)
-    onClose()
+    inFlight.current = true
+    setCreating(true)
+    setCreateError(null)
+    try {
+      await onCreate(nextName, width, height, mode, recordDrawing)
+      onClose()
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : t('workspace.canvasCreateError'))
+    } finally {
+      inFlight.current = false
+      setCreating(false)
+    }
   }
   return <div className="modal-backdrop modal-overlay-backdrop" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <ModalShell as="form" storageKey="new-document" defaultWidth={480} defaultHeight={560} minWidth={440} onSubmit={submit} aria-label={t('newDocument.title')}>
@@ -135,7 +152,8 @@ export function NewDocumentDialog({ open, presets = DEFAULT_DOCUMENT_SIZE_PRESET
         {presetMessage && <p className="modal-note" role="status">{presetMessage}</p>}
         <p className="modal-note">{t('newDocument.note')}</p>
       </div>
-      <footer><button type="button" className="quiet-button" onClick={onClose}>{t('common.cancel')}</button><button className="primary-button" type="submit">{t('newDocument.create')}</button></footer>
+      {createError && <p className="field-error" role="alert">{createError}</p>}
+      <footer><button type="button" className="quiet-button" onClick={onClose}>{t('common.cancel')}</button><button className="primary-button" type="submit" disabled={creating}>{t('newDocument.create')}</button></footer>
     </ModalShell>
   </div>
 }

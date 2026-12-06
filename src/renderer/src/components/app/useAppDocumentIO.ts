@@ -138,17 +138,15 @@ export function useAppDocumentIO({
   }
 
   const createDocumentAndShow = async (name: string, width: number, height: number, mode: ColorMode, recordDrawing: boolean): Promise<void> => {
-    const beforeIds = new Set(useWorkspace.getState().sessions.map((item) => item.document.id))
-    await useWorkspace.getState().newDocument(name, width, height, mode, recordDrawing)
-    const created = useWorkspace.getState().sessions.find((item) => !beforeIds.has(item.document.id))
-    if (!created) return
+    const documentId = await useWorkspace.getState().newDocument(name, width, height, mode, recordDrawing)
+    if (!documentId) throw new Error(useWorkspace.getState().message || t('workspace.canvasCreateError'))
     setHomeOpen(false)
-    setWorkspaceDocumentId(created.document.id)
+    setWorkspaceDocumentId(documentId)
     const focusCanvas = (attempt = 0): void => {
       window.requestAnimationFrame(() => {
-        if (useWorkspace.getState().activeId !== created.document.id) return
+        if (useWorkspace.getState().activeId !== documentId) return
         const canvas = [...document.querySelectorAll<HTMLCanvasElement>('.stage-canvas')].find(
-          (candidate) => candidate.dataset.documentId === created.document.id
+          (candidate) => candidate.dataset.documentId === documentId
         )
         if (canvas && !document.querySelector('.modal-backdrop')) {
           canvas.tabIndex = -1

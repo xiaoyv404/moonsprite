@@ -250,6 +250,23 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 证据相对前述 `$E`：`dense-raster-Ka2a1f/{run.mjs,page.mjs,memory.py}`；`dense-raster-Ka2a1f/evidence-aySKTK/` 含 `run-0.json` 至 `run-9.json`、逐轮 trace、`memory.jsonl` 与 `summary.json`。使用 `node scripts/raster-save-report.mjs "$E/dense-raster-Ka2a1f/evidence-aySKTK/run-0.json" NEW_OUTPUT_DIR --native` 可单轮复算；全部报告仅缺 `wait`、`handler`。
 
+**满瓦片工程的关闭/重开生命周期（2026-12-06，`2aa6c47c`）：内存稳定性尚未通过。** 两次独立启动隔离 Tauri 编辑器，每次保持同一宿主和 WebView，重复 6 个周期。每周期 `openPath` 打开同一个 1024² × 20 层 RGBA 工程，等待 CanvasStage 挂载，检查 5,120 个瓦片都已发布；每次在第一层改一个不同位置的像素、提交编辑并调用工作区 `autosaveDirty`，连续 12 次。每次检查实际 Worker `tiles` 字节及成功返回的 `writeRecovery`；每个周期首轮 5,120 块，暖轮 1,024 或 1,025 块。工作区关闭时选择丢弃测试编辑，等待 `waitForDocumentCloseTasks(PATH)` 并确认会话移除，释放探针对文档的局部引用，再计空闲时间。下轮从原档重开。每组 72 次写入、6 份周期末恢复档全图正确（每档 20,971,520 个像素）。
+
+第一组 A 在每周期关闭前解码读回档，预试曾出现一次有写入但无 `tiles` 消息（该轮没有计入），正式 A 组带可写视图访问栈诊断。第二组 B 不带该诊断，每周期只读回并保存压缩字节，所有像素解码校验都推迟到末次关闭满 60 秒且完成采样标记之后。下表合计是**同一采样时刻**的宿主加受其负责的 WebContent、GPU 和 Networking；空闲取关闭完成后第 6–8 秒的样本中位数，单位 MiB。保存峰值仅取 `autosaveDirty` 的调用窗口，周期峰值还含打开、读回、关闭等阶段。
+
+| 周期 | A 周期峰值 | A 空闲 | B 保存峰值 | B 周期峰值 | B 空闲 | B 空闲 WebContent |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 627.9 | 306.3 | 504.4 | 697.0 | 398.5 | 340.7 |
+| 2 | 373.6 | 308.5 | 641.1 | 641.1 | 463.0 | 406.3 |
+| 3 | 445.2 | 338.5 | 666.0 | 716.4 | 380.4 | 323.7 |
+| 4 | 738.6 | 516.4 | 772.9 | 772.9 | 561.8 | 458.4 |
+| 5 | 848.1 | 658.8 | 700.0 | 818.1 | 432.3 | 377.4 |
+| 6 | 918.0 | 610.7 | 981.8 | 981.8 | 613.1 | 554.1 |
+
+两组制作完测试文件、首次打开前的空闲基线分别为 179.0 / 171.6 MiB。B 组宿主从未超过 29.9 MiB；WebContent、GPU、Networking 各自的采样峰值为 920.7、71.9、12.3 MiB（不同时间，不能相加取峰值）。B 第六次关闭后继续等待，58–60 秒窗口仍为 **609.9 MiB**，分项 29.7 / 552.4 / 16.7 / 11.1 MiB。空闲占用不是逐周期单调增长，但两组末次均明显高于首周期；延后归档解码未消除这个现象。进程 footprint 不能区分仍可达的文档、Worker 缓存和分配器留存。下一步应把同样的打开/关闭与**不执行恢复保存**的对照相比较，再检查关闭后文档及其瓦片/Worker 缓存的可达性，不将本结果当作泄漏定论。
+
+复验：使用前述 rasterbench debug binary，`D="$E/dense-life-control-0Fe5np"; VITE_MOONSPRITE_TILED_RASTER=1 node "$D/run.mjs"`，随后 `python3 "$D/report.py" "$D/<新 evidence 目录>"`。A 的探针及证据在 `$E/dense-life-v954Hi/evidence-NyBlHW`（探针脚本在上一级）；B 在 `$D/evidence-2vVB1h`。`cycle-*.json` 是各轮时标、修订及上传数；`memory.jsonl` 是原始 `ri_phys_footprint`；`summary.json` 给出逐进程峰值和空闲中位数，B 另有 `late-idle.json`、`verified.json`。A/B 采得 6,832 / 8,585 个样本，间隔中位均 32.0 ms，最大 39.8 / 38.0 ms。两组均不涉及真实输入延迟。
+
 ### 8.1 生产写入与别名审计（第一批）
 
 以下按**最终写到哪份存储**分类。`markLayerContentChanged` 经 `detachRuntimeRaster` 展开/解绑稀疏元数据、增加内容版本，但返回的仍是原像素视图；它并不复制或撤销此前发出的 TypedArray。只修改这个函数不能实现 COW。

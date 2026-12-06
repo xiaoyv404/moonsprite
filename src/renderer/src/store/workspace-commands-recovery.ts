@@ -1,4 +1,5 @@
 import { loadEditorPreferences } from '@/core/file-preferences'
+import { beginRuntimeDiagnosticOperation, runtimeDiagnosticsActive } from '@/core/runtime-diagnostics'
 import type { WorkspaceRecoveryCommands } from './workspace-state'
 import type { WorkspaceCommandContext } from './workspace-command-context'
 
@@ -30,17 +31,22 @@ export function createWorkspaceRecoveryCommands({ get, set , services: { recover
     },
 
     async autosaveDirty() {
+      const diagnostic = runtimeDiagnosticsActive() ? beginRuntimeDiagnosticOperation('recovery.cycle') : null
       const dirty = get().sessions
         .filter((session) => session.document.dirty && !session.recoverySuppressed)
+      diagnostic?.mark('selected', { documents: dirty.length })
+      let flushFailed = false
       // Recovery serializes `document.timelapse.snapshots` directly. Landing the
       // encodes that are already in flight keeps the archive from silently missing
       // the most recent frames when the process dies before the next cycle.
       try { await get().flushRecordings(dirty) } catch (error) {
+        flushFailed = true
         // Preserve the drawing and completed frames even if a pending recording
         // cannot encode. The retained failure still blocks save/close success.
         console.error('MoonSprite recording flush before recovery failed', error)
         set({ message: error instanceof Error ? error.message : String(error) })
       }
+      diagnostic?.mark('recording-flush-complete', { failed: flushFailed })
       try {
         await recoveryService.autosave(window.moonSprite, dirty.map((session) => ({
           id: session.recoveryOriginId ?? session.document.id,
@@ -48,7 +54,9 @@ export function createWorkspaceRecoveryCommands({ get, set , services: { recover
           revision: session.revision,
           contentRevision: session.contentRevision
         })))
+        diagnostic?.finish(flushFailed ? 'error' : 'ok')
       } catch (error) {
+        diagnostic?.finish('error')
         console.error('MoonSprite recovery autosave failed', error)
         set({ message: tr('workspace.recovery.autosaveError') })
       }

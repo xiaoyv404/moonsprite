@@ -1,15 +1,10 @@
-import { encodeProjectWorkerPayload, type ProjectEncodeWorkerPayload, type ProjectEncodeWorkerResult } from '@/core/project-format'
+import { encodeProjectWorkerPayload, type ProjectEncodeWorkerPayload } from '@/core/project-format'
+import type { ProjectEncodeWorkerResponse } from '@/core/project-format-manifest-types'
 import { rehydrateRuntimeRasterDocument } from '@/core/runtime-raster'
 
 interface ProjectEncodeWorkerRequest {
   id: number
   payload: ProjectEncodeWorkerPayload
-}
-
-interface ProjectEncodeWorkerResponse {
-  id: number
-  result?: ProjectEncodeWorkerResult
-  error?: string
 }
 
 const scope = globalThis as unknown as {
@@ -25,8 +20,11 @@ scope.onmessage = (event): void => {
   }
   const { id, payload } = event.data
   try {
+    const start = payload.diagnosticTiming ? performance.now() : 0
     rehydrateRuntimeRasterDocument(payload.document)
+    const rehydrateMs = payload.diagnosticTiming ? performance.now() - start : 0
     const result = encodeProjectWorkerPayload(payload)
+    if (result.diagnosticTiming) result.diagnosticTiming.rehydrateMs = rehydrateMs
     scope.postMessage({ id, result }, [result.data.buffer])
   } catch (error) {
     scope.postMessage({ id, error: error instanceof Error ? error.message : String(error) }, [])

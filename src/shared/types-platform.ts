@@ -76,7 +76,7 @@ export interface MoonSpriteApi {
   openBackgroundPresetFolder(): Promise<void>
   listRecoveries(retentionDays: number): Promise<RecoveryRecord[]>
   readRecovery(id: string): Promise<Uint8Array>
-  writeRecovery(id: string, name: string, data: Uint8Array): Promise<void>
+  writeRecovery(id: string, name: string, data: Uint8Array, diagnosticSaveId?: string): Promise<void>
   appendTimelapseFrame?(store: string, data: Uint8Array): Promise<import('./types-timelapse').TimelapseFrameReference>
   readTimelapseFrame?(reference: import('./types-timelapse').TimelapseFrameReference): Promise<Uint8Array>
   deleteRecovery(id: string): Promise<void>

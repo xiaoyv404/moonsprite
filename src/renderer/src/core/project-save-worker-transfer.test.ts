@@ -8,6 +8,7 @@ import type { ProjectEncodeWorkerPayload, ProjectEncodeWorkerResponse } from './
 import { projectDocumentForWorkerTransfer, projectDocumentTransferables } from './project-save-transfer'
 import { assignRasterStorage, installRuntimeRaster, readSurfacePackedLocal, surfacePixelsMaterialized } from './runtime-raster'
 import { encodePng } from './png-encode'
+import { configureRuntimeDiagnostics, setRuntimeDiagnosticCollection, type RuntimeDiagnosticEvent } from './runtime-diagnostics'
 
 type Request = { id: number; payload: ProjectEncodeWorkerPayload }
 let workerHandler: (event: MessageEvent<Request>) => void
@@ -78,6 +79,32 @@ const sparseDocument = (format: 'rgba' | 'indexed') => {
 }
 
 describe('project save worker transport', () => {
+  it('reports actual transfer bytes and separate worker timings when diagnostics are enabled', async () => {
+    const events: RuntimeDiagnosticEvent[] = []
+    setRuntimeDiagnosticCollection(true)
+    configureRuntimeDiagnostics(batch => { events.push(...batch) })
+    try {
+      const document = sparseDocument('rgba')
+      const expected = projectDocumentTransferables(projectDocumentForWorkerTransfer(document))
+        .reduce<number>((sum, buffer) => sum + (buffer as ArrayBuffer).byteLength, 0)
+      await encodeProjectAsync(document, { includePreview: false, diagnosticSaveId: 'test-save' })
+      const start = events.find(event => event.name === 'project.encode.worker' && event.kind === 'operation-start')
+      expect(start?.detail.saveId).toBe('test-save')
+      const stages = events.filter(event => event.kind === 'operation-stage' && event.detail.operationId === start?.detail.operationId)
+      expect(stages.find(event => event.detail.stage === 'copy')?.detail).toMatchObject({ copiedBytes: expected, domain: 'renderer', timing: 'sync' })
+      expect(stages.find(event => event.detail.stage === 'worker-encode')?.detail).toMatchObject({ domain: 'worker', resourcesMs: expect.any(Number), zipMs: expect.any(Number), rehydrateMs: expect.any(Number) })
+      expect(surfacePixelsMaterialized(document.layers[0])).toBe(false)
+      setRuntimeDiagnosticCollection(false)
+      events.length = 0
+      await encodeProjectAsync(document, { includePreview: false })
+      expect(events).toHaveLength(0)
+      expect(instance.received?.payload.diagnosticTiming).toBe(false)
+    } finally {
+      configureRuntimeDiagnostics(null)
+      setRuntimeDiagnosticCollection(true)
+    }
+  })
+
   it('rejects a null worker request without an uncaught exception and permits a fresh save', async () => {
     const responses: ProjectEncodeWorkerResponse[] = []
     const original = globalThis.postMessage

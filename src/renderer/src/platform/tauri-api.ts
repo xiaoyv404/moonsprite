@@ -6,7 +6,7 @@ import type { MoonSpriteApi, ScaledPngWriteOptions, ScaledPngWriteResult } from 
 import type { RgbaColor } from '@shared/types-color'
 import { loadEditorPreferences } from '@/core/file-preferences'
 import { createResourceInfoReader } from './resource-info-cache'
-import { beginRuntimeDiagnosticOperation, runtimeDiagnosticsActive } from '@/core/runtime-diagnostics'
+import { beginRuntimeDiagnosticOperation, measureRuntimeDiagnostic, recordRuntimeDiagnostic, runtimeDiagnosticsActive } from '@/core/runtime-diagnostics'
 
 const dialogLanguage = (): string => loadEditorPreferences().language
 
@@ -34,12 +34,15 @@ export const decodeClipboardImagePayload = (payload: Uint8Array): ClipboardImage
   return { width, height, data: payload.subarray(8) }
 }
 
-const trackedBinaryInvoke = <T>(name: string, data: Uint8Array, task: () => Promise<T>): Promise<T> => {
+const trackedBinaryInvoke = <T>(name: string, data: Uint8Array, task: () => Promise<T>, saveId?: string): Promise<T> => {
   const diagnostic = runtimeDiagnosticsActive()
-    ? beginRuntimeDiagnosticOperation(name, { bytes: data.byteLength }, 5_000)
+    ? beginRuntimeDiagnosticOperation(name, { bytes: data.byteLength, saveId: saveId ?? null }, 5_000)
     : null
   try {
-    return task().then((result) => {
+    const start = diagnostic ? performance.now() : 0
+    const pending = diagnostic ? measureRuntimeDiagnostic(`${name}.dispatch`, task, () => ({ bytes: data.byteLength, operationId: diagnostic.id })) : task()
+    diagnostic?.mark('dispatch', { timing: 'sync', durationMs: performance.now() - start, bytes: data.byteLength })
+    return pending.then((result) => {
       diagnostic?.finish('ok')
       return result
     }, (error: unknown) => {
@@ -131,17 +134,30 @@ const writeProjectIncremental = (filePath: string, sourcePath: string, data: Uin
   )
 )
 
-const writeRecovery = (id: string, name: string, data: Uint8Array): Promise<void> => trackedBinaryInvoke(
+interface RecoveryNativeTiming {
+  requestMs: number
+  queueMs: number
+  archiveMs: number
+  metadataMs: number
+}
+
+const writeRecovery = (id: string, name: string, data: Uint8Array, saveId?: string): Promise<void> => trackedBinaryInvoke(
   'recovery.write',
   data,
-  () => invoke(
+  () => invoke<RecoveryNativeTiming | null>(
     'write_recovery',
     data,
     { headers: {
       'x-moonsprite-recovery-id': encodeURIComponent(id),
-      'x-moonsprite-recovery-name': encodeURIComponent(name)
+      'x-moonsprite-recovery-name': encodeURIComponent(name),
+      ...(saveId && runtimeDiagnosticsActive() ? { 'x-moonsprite-recovery-timing': '1' } : {})
     } }
-  )
+  ).then(timing => {
+    if (timing && saveId && runtimeDiagnosticsActive()) recordRuntimeDiagnostic('operation-stage', 'recovery.native.write', {
+      saveId, domain: 'native', requestMs: timing.requestMs, queueMs: timing.queueMs, archiveMs: timing.archiveMs, metadataMs: timing.metadataMs
+    })
+  }),
+  saveId
 )
 
 const writeLocalHistory = (id: string, data: Uint8Array): Promise<void> => trackedBinaryInvoke(

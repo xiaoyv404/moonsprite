@@ -5,6 +5,7 @@ import type { RecoveryRecord } from '@shared/types-files'
 import { createDocument } from '@/core/document'
 import { decodeProject, encodeProject } from '@/core/project-format'
 import { RecoveryService } from './recovery-service'
+import { configureRuntimeDiagnostics, setRuntimeDiagnosticCollection, type RuntimeDiagnosticEvent } from '@/core/runtime-diagnostics'
 
 const api = (changes: Partial<MoonSpriteApi> = {}): MoonSpriteApi => ({
   listRecoveries: async () => [],
@@ -15,7 +16,24 @@ const api = (changes: Partial<MoonSpriteApi> = {}): MoonSpriteApi => ({
 } as MoonSpriteApi)
 
 describe('recovery service', () => {
-
+  it('measures merged queue work once and propagates the executed save ID to the writer', async () => {
+    const events: RuntimeDiagnosticEvent[] = []
+    configureRuntimeDiagnostics(batch => { events.push(...batch) })
+    setRuntimeDiagnosticCollection(true)
+    try {
+      const service = new RecoveryService(), document = createDocument('draft', 2, 2, 'rgba')
+      const writeRecovery = vi.fn<MoonSpriteApi['writeRecovery']>().mockResolvedValue(undefined)
+      const bridge = api({ writeRecovery }), target = { document, id: document.id, revision: 1 }
+      await Promise.all([service.autosave(bridge, [target]), service.autosave(bridge, [{ ...target, revision: 2 }])])
+      expect(writeRecovery).toHaveBeenCalledTimes(1)
+      const id = writeRecovery.mock.calls[0][3]
+      expect(id).toEqual(expect.any(String))
+      expect(events.some(e => e.detail.stage === 'coalesced')).toBe(true)
+      expect(events.find(e => e.detail.stage === 'queue')?.detail).toMatchObject({ operationId: id, timing: 'wait', durationMs: expect.any(Number) })
+    } finally {
+      configureRuntimeDiagnostics(null)
+    }
+  })
 
   it('serializes discard after an in-flight autosave', async () => {
     let releaseWrite!: () => void

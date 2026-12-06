@@ -5,6 +5,7 @@ import { ensureAnimationDocument } from './animation'
 import { translateCurrent as tr } from './localization'
 import { rasterStorageIdentity } from './runtime-raster'
 import { encodeProjectInWorker } from './project-save-worker-client'
+import { measureRuntimeDiagnostic } from './runtime-diagnostics'
 import {
   type ProjectSaveBaseline,
   type ProjectEncodeWorkerResult,
@@ -118,7 +119,8 @@ const createProjectEncodeWorkerPayload = (document: SpriteDocument, options: Pro
           resources: [...baseline.resources.entries()]
         }
       : undefined,
-    resourceRevisions: captureProjectResourceRevisions(document),
+    diagnosticSaveId: options.diagnosticSaveId,
+    resourceRevisions: measureRuntimeDiagnostic('project.snapshot.revisions', () => captureProjectResourceRevisions(document), () => ({ saveId: options.diagnosticSaveId ?? null })),
     layerStorageOrigins: document.layers.map((layer) => [layer.id, getLayerStorageOrigin(layer)])
   }
 }
@@ -136,6 +138,7 @@ export function encodeProjectWorkerPayload(payload: ProjectEncodeWorkerPayload):
         resources: new Map(payload.baseline.resources)
       }
     : undefined
+  const resourcesStarted = payload.diagnosticTiming ? performance.now() : 0
   const { files, resources, preview } = createProjectArchiveFiles(
     payload.document,
     {
@@ -145,11 +148,13 @@ export function encodeProjectWorkerPayload(payload: ProjectEncodeWorkerPayload):
     baseline,
     new Map(payload.resourceRevisions)
   )
+  const resourcesMs = payload.diagnosticTiming ? performance.now() - resourcesStarted : 0
+  const zipStarted = payload.diagnosticTiming ? performance.now() : 0
   if (!payload.incremental) {
+    const data = zipSync(createProjectZipEntries(files), { level: payload.compressionLevel })
     return {
-      data: zipSync(createProjectZipEntries(files), {
-        level: payload.compressionLevel
-      }),
+      data,
+      ...(payload.diagnosticTiming ? { diagnosticTiming: { resourcesMs, zipMs: performance.now() - zipStarted } } : {}),
       sourcePath: null,
       reusableEntries: [],
       baseline: { resources: [] }
@@ -180,9 +185,11 @@ export function encodeProjectWorkerPayload(payload: ProjectEncodeWorkerPayload):
       reusableCrcs.set(resource.path, previous.crc32)
     }
   if (baseline && reusableEntries.length > 0) patchFiles['.moonsprite-save-plan.json'] = strToU8(JSON.stringify({ version: 2, entries: reusableEntries }))
+  const incrementalZipStarted = payload.diagnosticTiming ? performance.now() : 0
   const data = zipSync(createProjectZipEntries(patchFiles), {
     level: payload.compressionLevel
   })
+  const zipMs = payload.diagnosticTiming ? performance.now() - incrementalZipStarted : 0
   const patchCrcs = readZipEntryCrcs(data)
   const baselineResources = resources.flatMap((resource) => {
     const crc32 = reusableCrcs.get(resource.path) ?? patchCrcs.get(resource.path)
@@ -190,6 +197,7 @@ export function encodeProjectWorkerPayload(payload: ProjectEncodeWorkerPayload):
   })
   return {
     data,
+    ...(payload.diagnosticTiming ? { diagnosticTiming: { resourcesMs, zipMs } } : {}),
     sourcePath: baseline?.sourcePath ?? null,
     reusableEntries,
     baseline: { resources: baselineResources, preview }

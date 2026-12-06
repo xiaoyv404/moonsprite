@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{
     ipc::{InvokeBody, Request},
@@ -251,17 +251,45 @@ pub(crate) fn read_recovery(app: AppHandle, id: String) -> Result<Vec<u8>, Strin
         .map_err(|error| error.to_string())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecoveryNativeTiming {
+    request_ms: f64,
+    queue_ms: f64,
+    archive_ms: f64,
+    metadata_ms: f64,
+}
+
+fn elapsed_ms(start: Option<Instant>) -> f64 {
+    start.map_or(0.0, |instant| instant.elapsed().as_secs_f64() * 1000.0)
+}
+
 #[tauri::command]
-pub(crate) async fn write_recovery(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+pub(crate) async fn write_recovery(
+    app: AppHandle,
+    request: Request<'_>,
+) -> Result<Option<RecoveryNativeTiming>, String> {
+    let timing = request
+        .headers()
+        .get("x-moonsprite-recovery-timing")
+        .and_then(|value| value.to_str().ok())
+        == Some("1");
+    let request_start = timing.then(Instant::now);
     let id = request_header(&request, RECOVERY_ID_HEADER)?;
     let name = request_header(&request, RECOVERY_NAME_HEADER)?;
     let data = request_data(&request)?;
     let id = safe_recovery_id(&id)?;
     let directory = recovery_dir(&app)?;
     let id = id.to_string();
+    let request_ms = elapsed_ms(request_start);
+    let queue_start = timing.then(Instant::now);
     tauri::async_runtime::spawn_blocking(move || {
+        let queue_ms = elapsed_ms(queue_start);
+        let archive_start = timing.then(Instant::now);
         fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         atomic_write(&directory.join(format!("{id}.moonsprite")), &data)?;
+        let archive_ms = elapsed_ms(archive_start);
+        let metadata_start = timing.then(Instant::now);
         let record = RecoveryRecord {
             id: id.clone(),
             name,
@@ -272,7 +300,13 @@ pub(crate) async fn write_recovery(app: AppHandle, request: Request<'_>) -> Resu
             serde_json::to_string(&record)
                 .map_err(|error| error.to_string())?
                 .as_bytes(),
-        )
+        )?;
+        Ok(timing.then(|| RecoveryNativeTiming {
+            request_ms,
+            queue_ms,
+            archive_ms,
+            metadata_ms: elapsed_ms(metadata_start),
+        }))
     })
     .await
     .map_err(|error| error.to_string())?

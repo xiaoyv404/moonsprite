@@ -228,6 +228,8 @@ export interface ProjectEncodeOptions {
   compressionLevel?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
   /** Reports completion of archive preparation and sequential file compression. */
   onProgress?: (value: number) => void
+  /** Parent recovery operation, for local diagnostic correlation only. */
+  diagnosticSaveId?: string
 }
 
 export interface ProjectArchiveResource {
@@ -312,6 +314,8 @@ interface SerializedProjectSaveBaseline {
 }
 
 export interface ProjectEncodeWorkerPayload {
+  diagnosticSaveId?: string
+  diagnosticTiming?: boolean
   document: SpriteDocument
   includePreview: boolean
   compressionLevel: NonNullable<ProjectEncodeOptions['compressionLevel']>
@@ -322,6 +326,7 @@ export interface ProjectEncodeWorkerPayload {
 }
 
 export interface ProjectEncodeWorkerResult {
+  diagnosticTiming?: { resourcesMs: number; zipMs: number; rehydrateMs?: number }
   data: Uint8Array
   sourcePath: string | null
   reusableEntries: ProjectArchiveReuseEntry[]

@@ -1,6 +1,6 @@
 import type { ProjectEncodeWorkerPayload, ProjectEncodeWorkerResponse, ProjectEncodeWorkerResult } from './project-format-manifest-types'
 import { projectDocumentForWorkerTransfer, projectDocumentTransferables } from './project-save-transfer'
-import { beginRuntimeDiagnosticOperation, runtimeDiagnosticsActive, type RuntimeDiagnosticOperation } from './runtime-diagnostics'
+import { beginRuntimeDiagnosticOperation, measureRuntimeDiagnostic, runtimeDiagnosticsActive, type RuntimeDiagnosticOperation } from './runtime-diagnostics'
 
 let projectEncodeWorker: Worker | null = null
 
@@ -41,6 +41,7 @@ const ensureProjectEncodeWorker = (): Worker => {
     pendingProjectEncodes.delete(event.data.id)
     clearTimeout(request.timeout)
     if (event.data.result) {
+      if (event.data.result.diagnosticTiming) request.diagnostic?.mark('worker-encode', { domain: 'worker', timing: 'sync', ...event.data.result.diagnosticTiming })
       request.diagnostic?.finish('ok', {
         outputBytes: event.data.result.data.byteLength
       })
@@ -62,7 +63,7 @@ const ensureProjectEncodeWorker = (): Worker => {
 }
 
 export const encodeProjectInWorker = (payload: ProjectEncodeWorkerPayload, encodeFallback: (payload: ProjectEncodeWorkerPayload) => ProjectEncodeWorkerResult): Promise<ProjectEncodeWorkerResult> => {
-  if (typeof Worker === 'undefined') return Promise.resolve().then(() => encodeFallback(payload))
+  if (typeof Worker === 'undefined') return Promise.resolve().then(() => measureRuntimeDiagnostic('project.encode.fallback', () => encodeFallback(payload), () => ({ saveId: payload.diagnosticSaveId ?? null })))
   return new Promise((resolve, reject) => {
     const id = ++projectEncodeSequence
     const diagnostic = runtimeDiagnosticsActive()
@@ -73,7 +74,8 @@ export const encodeProjectInWorker = (payload: ProjectEncodeWorkerPayload, encod
             height: payload.document.height,
             layers: payload.document.layers.length,
             frames: payload.document.animation?.frames.length ?? 1,
-            incremental: payload.incremental
+            incremental: payload.incremental,
+            saveId: payload.diagnosticSaveId ?? null
           },
           5_000
         )
@@ -81,13 +83,27 @@ export const encodeProjectInWorker = (payload: ProjectEncodeWorkerPayload, encod
     const timeout = setTimeout(() => resetProjectEncodeWorker(new Error('Project encode worker timed out')), 300_000)
     pendingProjectEncodes.set(id, { resolve, reject, diagnostic, timeout })
     try {
-      const postStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-      const document = projectDocumentForWorkerTransfer(payload.document)
-      const transferables = projectDocumentTransferables(document)
-      ensureProjectEncodeWorker().postMessage({ id, payload: { ...payload, document } }, transferables)
-      diagnostic?.mark('post-message', {
-        durationMs: Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - postStartedAt)
-      })
+      const syncStage = <T>(stage: string, action: () => T, detail?: () => Record<string, number>): T => {
+        if (!diagnostic) return action()
+        const start = performance.now()
+        try {
+          return measureRuntimeDiagnostic(`project.snapshot.${stage}`, action, () => ({ saveId: payload.diagnosticSaveId ?? null, ...detail?.() }))
+        } finally {
+          diagnostic.mark(stage, { domain: 'renderer', timing: 'sync', startTimeMs: start, durationMs: performance.now() - start, ...detail?.() })
+        }
+      }
+      const document = syncStage('prepare', () => projectDocumentForWorkerTransfer(payload.document))
+      let copiedBytes = 0, uniqueBuffers = 0
+      const transferables = syncStage('copy', () => {
+        const buffers = projectDocumentTransferables(document)
+        if (diagnostic) {
+          uniqueBuffers = buffers.length
+          for (const buffer of buffers) if (buffer instanceof ArrayBuffer) copiedBytes += buffer.byteLength
+        }
+        return buffers
+      }, () => ({ copiedBytes, uniqueBuffers }))
+      const worker = syncStage('worker-ready', ensureProjectEncodeWorker)
+      syncStage('post-message', () => worker.postMessage({ id, payload: { ...payload, document, diagnosticTiming: !!diagnostic } }, transferables))
     } catch (error) {
       pendingProjectEncodes.delete(id)
       clearTimeout(timeout)

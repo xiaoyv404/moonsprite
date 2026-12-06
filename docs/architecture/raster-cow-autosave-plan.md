@@ -1,0 +1,200 @@
+# 分块写时复制栅格与自动保存优化方案
+
+> 状态：待实施的架构提案。本文不代表现行实现或已验证的性能收益。属于 D3 高风险跨模块改造，按阶段实施、验收和回退；不改变现有文件格式及用户行为契约。
+
+## 1. 背景与目标
+
+当前自动恢复保存默认开启，每 5 分钟触发，筛选 dirty 且未禁止恢复的文档，等待录像帧落地，经 `RecoveryService` 串行队列合并请求并按版本去重，调用 `encodeProjectAsync`（无预览、压缩等级 1），通过二进制 Tauri IPC 写入恢复文件及记录。它不是覆盖用户原工程的普通保存，不清除 dirty。
+
+编码与 ZIP 压缩已经在 Web Worker 执行，Rust `write_recovery` 使用 `spawn_blocking` 原子写入；当前主要待验证的 UI 阻塞风险是 Worker 分发前同步遍历和复制像素。`project-save-transfer.ts` 对独立 ArrayBuffer 使用 `slice(0)`，然后转移副本；`postMessage` 还可能同步克隆其他资源和元数据。无 Worker 环境会回退同步编码。现有固定周期没有画布交互避让。以上为源码判断，尚无专项实测结论。
+
+目标：栅格快照不复制像素；局部编辑仅复制必要瓦片；首次上传可分片让出 UI；后续只传 Worker 缺少的瓦片；保存期间允许继续编辑且恢复结果对应一致的已发布版本；控制 CPU、内存、GC 和长任务；保持 RGBA / Indexed、蒙版、动画链接、历史、坐标以及文件格式兼容。不是承诺任何设备上完全零 UI 开销。
+
+## 2. 现有基础与设计选择
+
+- `core/runtime-raster.ts` 已有 `RuntimeRasterTiles`、延迟稠密展开、`shareRasterSurface`、`rasterStorageIdentity` 及区域、行读取接口。现有稀疏数据集中于单个 data buffer，且共享 TypedArray 可变，不是真正 COW。
+- `core/document-model.ts` 的内容版本和 `markRasterSurfaceContentChanged` 是写后通知，不是写前隔离。直接索引写入、`set/fill`、`subarray`、buffer 别名及历史回放必须迁移。
+- `core/project-format-save.ts` 已支持普通保存的资源级增量 ZIP；恢复保存目前仍是完整档案编码。传输增量与磁盘增量是不同层次。
+- 整图层 COW 会把保存时复制转移到首次绘画时（4096² RGBA 图层为 64 MiB）；推荐瓦片 COW，初始候选 64²（16 KiB），对照 32²、128² 后确定。运行时瓦片大小不进入文件 schema。
+- 第一版使用独立 ArrayBuffer 和 Transferable，不引入 SharedArrayBuffer，不使用 Proxy 拦截 TypedArray 热路径。
+
+## 3. 存储与写入模型
+
+建议接口（示意，非现有 API）：
+
+```ts
+interface RasterStorage {
+  readonly id: number
+  readonly revision: number
+  readonly width: number
+  readonly height: number
+  readonly format: RasterFormat
+  readonly tileSize: number
+  readonly root: RasterTileDirectory
+}
+interface RasterMutation {
+  readPacked(x: number, y: number): number
+  writePacked(x: number, y: number, value: number): void
+  writeRegion(x: number, y: number, width: number, height: number, pixels: RasterPixels): void
+  fillRegion(rect: Rect, value: number): void
+  commit(): { storage: RasterStorage; changedBounds: Rect | null; changedTileIds: readonly number[] }
+  abort(): void
+}
+```
+
+每个瓦片拥有唯一、不可复用的版本 ID、尺寸及私有像素缓冲区。发布后不可变；TypeScript readonly 不能保护 TypedArray 元素，因此不得向普通调用者泄露可写视图、buffer 或别名。空瓦片不分配，只有实际值全部为规范空值才能删除（透明但非零 RGB、索引色 ID 不得按可见性丢弃）。边界瓦片保留真实尺寸。
+
+采用分页持久化索引：root → page → tile，改动只替换受影响的索引路径，未改页面与瓦片共享。第一版允许有界根页复制，若测量证明根表成为瓶颈再升级持久化树；不可每次写一个像素就 `new Map(allTiles)`。单个存储快照保留根引用，文档快照仍需捕获资源引用和元数据，不承诺整文档 O(1)。
+
+RasterMutation 为有界同步事务：首次修改某瓦片时复制到私有 draft，后续同事务写入直接复用，commit 发布不可变版本，abort 丢弃草稿；无变化不发布新版本。一次笔画可以包含多个 raster mutation，仍按原 Store stroke transaction 合并为一次撤销。不得跨 await 暴露可写 draft；快照只捕获已发布的安全版本。发布点由 Store 统一负责内容 revision、dirty、invalidation 和历史，不允许组件直接更新。
+
+读取继续复用 `readSurfacePackedLocal`、`readSurfacePackedRegion`、`readSurfaceRgbaRegion`、`visitSurfaceRasterRows`，兼容旧稠密/稀疏表示并逐步迁移。渲染按可见区域/行访问，缓存键基于存储版本、调色板及区域，不序列化像素。完整展开为明确的兼容操作，记录原因并受预算约束；不把返回整张可写 pixels 的 getter 当成新编辑 API。
+
+## 4. 文档、动画、历史与文件边界
+
+- 普通复制图层/帧共享不可变 storage，编辑各自分叉；链接 Cel 使用逻辑可变内容句柄指向当前不可变 storage，编辑更新共享句柄；快照固定旧 storage，不能靠数组引用相等推断链接关系。
+- 原子捕获文档元数据、图层及 Cel/蒙版版本、调色板、瓦片集、参考图和其他二进制资源、录像引用等。元数据必须独立于实时可变对象；未迁移资源须经明确的安全拷贝/冻结协议。录像本地数据的引用存续须覆盖整个快照任务。画布变换等跨事件事务在安全点捕获，不能混入半完成操作。
+- 第一阶段保留 HistoryStack 和已有像素增量/区域历史，回放走统一 mutation。后期可混用前后 storage 版本引用，大范围修改优先评估；共享瓦片按实际独占/可达字节计算历史预算。不得用工程编解码做撤销快照，视图操作不进入文档历史。
+- 保持 `.moonsprite` schema 不变，通过 Worker 读取适配输出原有资源格式。解码可逐步直接构建 COW，避免稀疏展开后再切块；普通保存的增量 baseline 不得与恢复文件混用。恢复文件增量写入为独立后续方案，初期保持完整档案和原子写入。
+
+## 5. Worker 同步与自动恢复保存
+
+COW 只解决快照和写入隔离，不会让普通 ArrayBuffer 跨线程自动零复制。直接转移原始缓冲区会使画布失效；structured clone 也可能同步复制。推荐 Worker 持有不可变瓦片缓存，UI 只复制缺失版本的小批量数据并转移副本。
+
+协议：`snapshot.begin`（快照 ID、worker epoch、版本、清单），`snapshot.tiles`（分批资源及 ID），`snapshot.ack`（确认接收/缺失 ID），`snapshot.commit`（资源完整才编码），`snapshot.abort/release` 与缓存 reset/evict。每次 Worker 重启生成新 epoch，忽略旧消息；UI 已同步索引以 ACK 为准，淘汰须同步通知或 commit 时校验补传。正在编码/上传的资源不可淘汰。首轮允许上传全部数据，后续只上传缺失、不重复的瓦片，元数据和索引也按预算分批处理。
+
+初始上传预算：每任务约 2 ms 或 1 MiB（先到者），实际按设备测量自适应，限制未 ACK 批次数；真正让出事件循环（可用 scheduler.yield 或任务级回退，不使用 Promise.resolve 微任务循环）。单个操作可能超预算，须记录最大批耗时。前台交互优先，可避开活跃画笔、拖动、变换，建议恢复截止时间初始 10 秒，达到期限仍需在安全点以有界批次推进，不能因连续绘画无限延后，也不能强行捕获半完成事务。
+
+保存流程：队列实际执行时捕获已发布版本 → 获取快照引用 → 注册 Worker 清单 → 分批复制/上传缺失瓦片并让出 UI → Worker 校验完整性、编码和压缩 → 原有二进制 IPC 与 Rust 后台原子写入 → 成功后记录捕获版本 → finally 释放快照。后续编辑保持 dirty 且参与下一轮；失败不推进 saved revision。删除/关闭和写入维持原串行排序，取消后迟到结果不得复活恢复文件。每文档最多一个执行中与一个合并待执行请求，不为排队任务提前冻结像素。
+
+无 Worker 的环境不声称后台编码；应明确报告降级，并评估禁用自动后台编码/有界替代策略的产品影响，不静默转为整工程 UI 同步压缩。Worker 故障清理缓存索引，失败可在后续恢复周期从新快照同步。
+
+## 6. 内存生命周期与理论收益
+
+分别计量：实时瓦片、历史独占瓦片、保存快照独占瓦片、Worker 缓存、上传副本、编码工作区及渲染/稠密展开缓存。采用 GC + 显式快照生命周期（finally 释放），不依赖 GC 及时回收作为限流策略。Worker 按字节预算和活跃引用淘汰，关闭文档释放其缓存引用；缓存预算不足时允许低命中与重新上传，不无限增长。过大快照触发明确背压或失败，保留上一份恢复文件。
+
+理论示例：2048² RGBA × 20 个独立稠密图层为 320 MiB。当前完整传输可能复制 320 MiB；整图层 COW 首次写共享图层复制 16 MiB；64² 分块 COW 修改一个共享瓦片只需 16 KiB，修改 10 个瓦片为 160 KiB。Worker 缓存已全部命中时纯元数据变更无需上传像素。首次保存仍需上传缺失数据，现有稀疏/共享去重会降低当前基线；上述是模型而非实测，不包含索引、元数据及编码开销。
+
+## 7. 专项插桩方案（先于改造落地）
+
+### 7.1 工具选型与集成
+
+优先复用现有 `core/runtime-diagnostics.ts`、`runtime-diagnostic-stages.ts`、平台诊断写入器及 lag 模式，不建立第二套常驻日志系统。现有 `beginRuntimeDiagnosticOperation` 记录异步生命周期，`measureRuntimeDiagnostic` / `measureRuntimeStages` 记录同步耗时；已有 `project.encode.worker` 的 post-message 耗时将细分为构建、复制、发送。现有 watchdog 默认 500ms 心跳、750ms stall、120ms long-task 门槛，无法单凭这些门槛验证 8–16ms 掉帧，需要专项采样配置。
+
+| 工具 | 用途 | 接入选择 |
+|---|---|---|
+| User Timing / performance.now / PerformanceObserver | 精确同步阶段、批次时间、长任务（支持时） | 默认专项插桩，无新依赖；及时 clearMarks/clearMeasures |
+| rAF 帧间隔 + 现有输入等待统计 | 画笔跟手性、掉帧和 WebKit 回退 | 前台诊断窗口启用，后台/隐藏不计为卡顿 |
+| Perfetto UI / Chrome Trace Event JSON | 将 UI、Worker、Rust 时序放在独立轨道分析 | 优先实现本地诊断导出适配器，不需要内嵌运行库或上传 |
+| `tracing` + `tracing-subscriber`（Rust，可选 `tracing-chrome`） | 原生 IPC、排队、磁盘写入和本地 trace | 若现有 Rust 诊断不足，经依赖/开销审查后可引入；复用现有 subscriber，不能重复全局安装 |
+| Chrome/Edge DevTools、Safari Web Inspector、macOS Instruments（Time Profiler/Allocations） | CPU 栈、GC、WebView 原生内存与合成器归因 | 离线现场对照；不能将 Chromium 专属 API 当成 WKWebView 通用能力 |
+| Vitest bench（已有测试体系；必要时评估 Tinybench） | 瓦片复制、区域读写、索引和消息构造微基准 | 定向基准；真实 UI 卡顿仍须桌面测量 |
+
+不默认引入 OpenTelemetry/Sentry 或远端服务：本任务需要本地高频性能时序而不是网络调用遥测。新增依赖应锁定版本、审查许可证、Tauri 平台兼容性与关闭状态成本。本方案不立即安装库。
+
+### 7.2 事件模型与跨线程关联
+
+每次保存分配 `saveId`，与现有 operationId 关联；快照建立后增加 `snapshotId`、捕获 revision、workerEpoch。统一事件字段：`schemaVersion, runId, sessionId, saveId, snapshotId, parentSpanId, spanId, domain, phase, timingKind, startUs, durationUs, outcome`；资源统计追加 `bytes, tileCount, uniqueBuffers, batchId, cacheHitBytes, queueDepth` 等必要字段。文档使用会话内匿名编号，不记录名称、路径、像素、调色板内容、文本或录像数据。
+
+`domain` 区分 renderer / worker / native；`timingKind` 区分 sync（实际同步墙钟）、wait（异步等待）、counter（计数）与 resource（进程/内存采样）。不得把整个 Promise 耗时算为 UI 阻塞，避免相互嵌套 span 重复求和。各线程使用自身单调时钟，Worker 采 `performance.timeOrigin + performance.now()` 或握手校准；Rust `Instant` 相对进程锚点并通过 IPC 往返校准时钟偏移及误差，禁止直接相减不同进程的单调时间。有误差的区间明确标注，不作精确因果推断。Trace 导出使用不同 pid/tid 轨道及 flow ID。
+
+### 7.3 Phase 0：现有保存链路插桩点
+
+| 事件/阶段 | 位置 | 关键字段与类型 |
+|---|---|---|
+| `recovery.trigger` / `recovery.select` | `useAppDocumentIO` / `workspace-commands-recovery` | 计划与实际触发差、dirty 数、跳过数、交互状态；筛选 sync |
+| `recovery.recording.flush` / `recovery.queue` | `workspace-recording` / `RecoveryService` | 待编码帧、合并数、队列长度、等待 wait；失败单独记录 |
+| `recovery.recording.persist` | `timelapse-library-service` | 帧数、持久化字节、同步遍历与 IPC wait 分开 |
+| `project.snapshot.revisions` | `project-format-save.ts` | 资源数量、版本收集 sync |
+| `project.snapshot.prepare` | `project-save-transfer.ts:projectDocumentForWorkerTransfer` | 图层/Cel/蒙版数量、包装对象 sync、稀疏转稠密次数 |
+| `project.snapshot.copy` | `projectDocumentTransferables` | 实际 `slice` 字节、唯一 buffer 数、共享去重字节、总耗时和最大单次复制 sync；其他 structured clone 资源单独估计，不混入已知复制量 |
+| `project.worker.post` / `project.worker.queue` | `project-save-worker-client` | postMessage 调用 sync、首次创建耗时、发送至 Worker 收到的 wait |
+| `project.worker.rehydrate` / `project.worker.resources` / `project.worker.zip` | `project-encode.worker` / `project-format-save` | Worker 内同步阶段耗时、资源字节、输出字节；结果附带有限摘要 |
+| `recovery.ipc.dispatch` / `recovery.ipc.wait` | `platform/tauri-api.ts:writeRecovery` | 二进制字节、invoke 返回 Promise 前 sync、ACK wait |
+| `recovery.native.request` / `recovery.native.queue` / `recovery.native.archive` / `recovery.native.metadata` | `src-tauri/src/platform_recovery.rs` | 请求解析/复制、blocking pool 排队、原子写入及元数据各自耗时、成功/失败 |
+| `recovery.finish` | `RecoveryService` | 完整耗时、实际确认版本、失败阶段、跳过/取消原因 |
+
+所有耗时通过 finally 或 finish 对称结束，失败/超时也记录；不得因诊断异常改变保存结果。Rust 关联 ID 可通过内部可选 IPC header 透传并限制格式/长度；不进入恢复文件。既有二进制 IPC 不改为 JSON 数组。
+
+### 7.4 COW 新增插桩点
+
+| 事件 | 计量 |
+|---|---|
+| `raster.snapshot.capture/release` | 元数据耗时、引用瓦片数、实际复制字节、未迁移资源复制、快照寿命/释放原因 |
+| `raster.cow.copy` | 每 mutation 独占/共享瓦片、首次复制字节、索引页复制字节、重复写命中 |
+| `raster.cow.commit/abort` | touched/changed/empty 瓦片、耗时、版本变化、无效写次数 |
+| `raster.materialize` | 原因、调用域、展开字节、是否命中缓存、耗时（扩展现有事件） |
+| `raster.worker.upload` | 每批字节、复制与 post 分段 sync、预算超额、让出次数/等待、ACK 延迟 |
+| `raster.worker.cache` | 缺失/命中/淘汰字节、活跃引用、workerEpoch、重建次数 |
+| `raster.memory` | 实时/快照/历史可达字节按 buffer 去重；Worker、暂存及展开缓存独立统计 |
+
+同步测量可使用如下示意（具体签名沿用仓库实现）：
+
+```ts
+const result = measureRuntimeDiagnostic('project.snapshot.copy', () => {
+  // 现有同步复制逻辑；仅在诊断开启时累计字节和数量。
+  return copyTransferBuffers()
+}, () => ({ saveId, copiedBytes, uniqueBuffers }))
+```
+
+同步 span 使用现有环形缓冲区归因长任务；另用 operation span 关联完整保存。不能在每个像素调用 performance.now、生成字符串、提交日志或 IPC；仅在 mutation、批次、保存阶段聚合。大复制的最大单次耗时可在专项模式采样，不必默认逐 buffer 计时。
+
+### 7.5 输入、帧与内存观测
+
+- 复用输入事件时间至 handler 入口及实际 handler 耗时，结合可用的 Event Timing/Long Animation Frame API；记录浏览器呈现证据时明确时间定义，rAF 不是实际屏幕呈现时间。按刷新率报告帧间隔 P50/P95/P99/max 和超过 1/2 帧预算的次数；Long Tasks API 通常只见 ≥50ms 任务，不能替代短任务级同步 span。
+- 专项模式将现有 watchdog 门槛按需求调低，并使用受限的 rAF/任务延迟采样发现小于 long-task 阈值的停顿。仅前台活跃窗口计入帧统计，注明隐藏/节流及刷新率；不增加常驻空 RAF。
+- 原生后台进程采样独立于 UI，收集 Host/Renderer 可用的 RSS/working set、CPU、峰值；JS 堆及 ArrayBuffer 外部内存若平台无法采集，标为 unavailable，不能用 RSS 当作 JS 堆。COW 逻辑字节计数与 OS 内存分别报告。GC 仅用平台实际暴露证据，不能将单纯帧延迟推断为 GC。
+- span 与长任务重叠仅是归因线索；使用关闭自动保存、启用旧实现及启用新实现的对照实验验证因果，避免把其他 WebView 合成异常误归因于恢复保存。
+
+### 7.6 开销、开关、隐私与产物
+
+沿用现有 diagnostics off/采集/lag 模式，新增可选的 raster-save 专项采集配置，而非默认常开。关闭时不计时、不分配事件、不遍历资源、不启用定时器。启用时固定大小环形缓冲区（初始例如 8192 events/4 MiB，先到为准），高频数据每秒聚合直方图并记录溢出计数，保留异常与失败。关闭/卸载清理观察器、计时器和缓冲，日志后台批量写入，严禁每事件 IPC。不得保存画布数据或发送到外部服务。
+
+本地产物：现有诊断目录中的 `raster-save-summary.json`（配置、环境、分位数、复制与传输字节、错误、采样缺失）、可选 `raster-save-trace.json`（Chrome Trace Event，Perfetto 可读）及已有诊断日志。保留版本、系统/WebView、PID、显示刷新率、工程匿名摘要、场景、runId 和诊断配置；按原有诊断保留/导出策略管理，不提交现场产物。对比诊断 off/on 同场景，目标热路径 CPU/耗时增量低于 5%，超限先减少采样，不以开启日志作为修复方式。
+
+## 8. 实施阶段与交付门槛
+
+| 阶段 | 实施内容 | 门槛 |
+|---|---|---|
+| 0：插桩与基线 | 完成现有链路专项插桩，审计直接/别名写入点，采集固定工程和交互数据 | 能分离 UI 复制、发送、Worker、IPC、磁盘等待；明确实测瓶颈及开销 |
+| 1：统一读写 | 仍使用现有 TypedArray，通过统一 mutation/API 迁移画笔、填充、变换、动画蒙版、历史、颜色重映射、Tilemap/Tileset、Lua/扩展等写入 | 生产写路径不逃逸；真实架构 guard 防新增绕行；现有行为不变 |
+| 2：独立 Tile COW | 瓦片、索引、读写事务、快照、生命周期及稠密/稀疏适配 | 像素零复制快照、每事务每共享瓦片至多复制一次、旧快照不变、abort 正确 |
+| 3：接入文档与动画 | 内容句柄、蒙版、渲染缓存、坐标和历史兼容；迁移大型其他资源 | 链接/独立 Cel、撤销、渲染结果匹配；无全量展开回归 |
+| 4：快照及分片上传 | 捕获文档版本，分片调度、Worker 完整性校验、恢复队列接入 | 首次保存无整份像素同步复制，持续编辑时恢复内容一致；失败释放 |
+| 5：Worker 增量缓存 | ACK、缺失瓦片、epoch、淘汰和重建 | 传输与变化瓦片相关，缓存生命周期有界，Worker 崩溃可恢复 |
+| 6：可选扩展 | 版本引用历史、导出、恢复档案增量写入、直接 COW 解码 | 独立性能及格式验收，不阻塞前五阶段交付 |
+
+Phase 0 可先独立交付，即使后续 COW 暂缓也能定位卡顿。阶段性回退应保留旧后端直到新后端通过验证；不可在未完成写路径迁移的文档上启用不可变快照。回退走安全适配或重开工程，不让两套存储同时成为写入权威。
+
+当前 Phase 0 进度：已接入现有诊断系统。读取一次恢复保存时，使用以下口径：
+
+- `recovery.cycle` 的 `selected` 和 `recording-flush-complete` 标记筛选结果与等待录像完成的边界。`recovery.autosave` 的 `queue` 为该请求首次入队至执行的等待；`recovery.queue` 另记合并和取消。等待不计入 UI 同步耗时。
+- 以 `recovery.autosave` 的 `operationId` 查找 `saveId` 相同的 `project.encode.worker` 和 `recovery.write` 操作。编码操作下区分快照包装、实际复制字节、Worker 获取、消息发送、栅格重建、资源编码和 ZIP 压缩；IPC 分发的同步时间另计。
+- 成功响应中的 `recovery.native.write` 使用同一 `saveId`，`requestMs` 包含原生头解析、数据复制和路径准备；`queueMs` 为 blocking pool 入队至开始执行；`archiveMs` 包含目录创建及工程写入；`metadataMs` 包含记录生成及元数据写入。Rust 仅在收到计时标记时读单调时钟，摘要随原 IPC 返回；失败只走原错误通道，无成功摘要。这些是阶段时长，不能直接换算为 UI 时间轴上的绝对位置。
+
+D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macOS `cargo check` 已通过。下一步是短帧采样和真实桌面基线；跨时钟时间线、独立 trace 导出及写入审计仍待完成。测试结果不代表已测得或修复绘画卡顿。
+
+建议模块：`core/raster-storage/`（types、tile、directory、storage、mutation、read-region、adapters）、`core/document-snapshot/`（capture、lifecycle）、`core/project-worker-sync/`（protocol、upload-scheduler、cache-index）。保留 `runtime-raster.ts` 读取兼容层及既有 Worker client；Core 不依赖 React、Store 或 platform，Store 协调文档事务，平台层负责 IPC。诊断采用现有 core/platform 分层，测试和基准放邻近模块，不新建重复体系。
+
+## 9. 测试与性能验收
+
+正确性：独立/共享瓦片修改、多个快照、删除图层/切换帧期间上传、链接 Cel 与普通复制、索引色/透明非零值、蒙版、边界/负偏移、调色板重映射、事务取消、撤销重做、工程 round-trip、恢复失败/删除竞态、Worker 超时/重启/缓存淘汰、未迁移资源及录像引用生命周期。增加固定种子随机编辑差分测试，对比旧稠密实现逐步像素和元数据；测试直接写入逃逸防护。插桩测试覆盖 off 无数据、异常结束、时钟校准、采样边界及缓存统计去重。
+
+专项性能矩阵：64²×10×1、256²×20×10、512²×50×1、1024²×20×10、2048²×20×1、4096²×10×1（尺寸×图层×帧，按实际内存预算选择，不强制同时驻留全部稠密帧）。每类覆盖稀疏/密集、RGBA/Indexed、首次保存、重复不改、纯元数据、单瓦片、多瓦片、全图填充、连续画笔、选区变换及动画播放；长期连续保存、关闭/重开与 Worker 故障用于生命周期验收。真实桌面测试需明确授权，不作为普通开发默认全量门禁。
+
+实验协议：固定构建、设备、工程、操作序列、录制/历史/备份配置与显示刷新率；预热后分别测试关闭恢复、旧恢复、新恢复，首次与暖缓存分组；至少 5 次独立重复，长时观察至少 10 个恢复周期，报告样本数及 P50/P95/P99/max、异常、峰值和恢复是否可用。输入性能与背景保存耗时分开，保存耗时不能替代交互指标。专项测试可提供明确 debug 触发入口，避免为等待默认 5 分钟盲目轮询；真实周期另行验证。
+
+初始目标（Phase 0 后锁定参考设备，非当前实测）：
+
+| 指标 | 目标 |
+|---|---|
+| 已迁移栅格快照复制量 | 0 字节；元数据/未迁移资源单独统计 |
+| 上传同步批次 | 目标 2ms，P95 <4ms，报告 max 与超预算次数 |
+| 保存引入长同步任务 | 参考设备尽量无 >16ms，120Hz 另按 8.33ms 帧预算评价 |
+| 单个共享瓦片写入 | 每 mutation 至多复制一次 |
+| 暖缓存单瓦片修改 | 只上传 Worker 缺失瓦片及必要元数据 |
+| 交互性能 | 无保存时画笔热路径 P95 相比旧实现退化不超过 5%；保存期间输入延迟和掉帧相比旧恢复显著下降且提供实测数据 |
+| 内存 | 快照、队列、Worker 缓存满足配置预算；连续保存无单调不可回收增长，关闭后逻辑引用释放 |
+| 数据安全 | 任意成功恢复文件对应确定已发布版本；失败保留可用恢复文件，不清除 dirty |
+
+每段 D3 改动运行 `pnpm check:dev -- --risk=high <本阶段源文件...> <真实定向测试...>`；显式列出实际变更的高风险文件。性能审计按项目规则明确文件范围，不默认全仓库运行。阶段验收记录原始证据和未解决问题；未完成基线不能宣称已修复 UI 卡顿。

@@ -4,7 +4,7 @@ import type { SpriteDocument } from '@shared/types-document'
 import { clearProjectSaveBaseline, encodeProjectAsync } from '@/core/project-format'
 import { decodeDocumentFileAsync } from '@/core/document-files'
 import { translateCurrent as tr } from '@/core/localization'
-import { beginRuntimeDiagnosticOperation, runtimeDiagnosticsActive } from '@/core/runtime-diagnostics'
+import { beginRuntimeDiagnosticOperation, recordRuntimeDiagnostic, runtimeDiagnosticsActive } from '@/core/runtime-diagnostics'
 import { prepareLocalTimelapseSave } from './timelapse-library-service'
 
 export interface RecoveryAutosaveTarget {
@@ -60,15 +60,18 @@ export class RecoveryService {
       if (pending) {
         pending.target = target
         pending.api = api
+        if (runtimeDiagnosticsActive()) recordRuntimeDiagnostic('operation-stage', 'recovery.queue', { stage: 'coalesced', queueDepth: this.pendingAutosaves.size })
         return pending.completion
       }
+      const queuedAt = runtimeDiagnosticsActive() ? performance.now() : null
       const job = { target: target as RecoveryAutosaveTarget | undefined, api, completion: Promise.resolve() }
       this.pendingAutosaves.set(target.id, job)
       job.completion = this.enqueue(async () => {
         if (this.pendingAutosaves.get(id) === job) this.pendingAutosaves.delete(id)
         const current = job.target
         job.target = undefined
-        if (current) await this.saveTarget(job.api, current)
+        if (current) await this.saveTarget(job.api, current, queuedAt)
+        else if (queuedAt !== null && runtimeDiagnosticsActive()) recordRuntimeDiagnostic('operation-stage', 'recovery.queue', { stage: 'canceled', waitMs: performance.now() - queuedAt })
       })
       return job.completion
     })
@@ -79,11 +82,12 @@ export class RecoveryService {
     })
   }
 
-  private async saveTarget(api: MoonSpriteApi, target: RecoveryAutosaveTarget): Promise<void> {
+  private async saveTarget(api: MoonSpriteApi, target: RecoveryAutosaveTarget, queuedAt: number | null): Promise<void> {
     const diagnostic = runtimeDiagnosticsActive()
       ? beginRuntimeDiagnosticOperation('recovery.autosave', { documents: 1 }, 5_000)
       : null
     const { id, document, revision, contentRevision } = target
+    if (diagnostic && queuedAt !== null) diagnostic.mark('queue', { timing: 'wait', durationMs: performance.now() - queuedAt, queueDepth: this.pendingAutosaves.size })
     const previous = this.savedRevisions.get(id)
     const canDeduplicate = revision !== undefined || contentRevision !== undefined
     if (canDeduplicate && previous && previous.revision === revision && previous.contentRevision === contentRevision) {
@@ -91,11 +95,13 @@ export class RecoveryService {
       return
     }
     try {
-      diagnostic?.mark('encode-start', { width: document.width, height: document.height, layers: document.layers.length })
+      diagnostic?.mark('recording-persist-start')
       await prepareLocalTimelapseSave(document, api)
-      const data = await encodeProjectAsync(document, { includePreview: false, compressionLevel: 1 })
+      diagnostic?.mark('encode-start', { width: document.width, height: document.height, layers: document.layers.length })
+      const data = await encodeProjectAsync(document, { includePreview: false, compressionLevel: 1, diagnosticSaveId: diagnostic?.id })
       diagnostic?.mark('write-start', { archiveBytes: data.byteLength })
-      await api.writeRecovery(id, document.name, data)
+      if (diagnostic) await api.writeRecovery(id, document.name, data, diagnostic.id)
+      else await api.writeRecovery(id, document.name, data)
       // A failed encode/write must remain eligible for the next recovery cycle.
       if (canDeduplicate) this.savedRevisions.set(id, { revision, contentRevision })
       diagnostic?.finish('ok')

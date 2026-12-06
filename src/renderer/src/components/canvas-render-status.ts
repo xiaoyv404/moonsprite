@@ -4,7 +4,8 @@ import { blendOver, relativeLuminanceColor } from '@/core/raster'
 import { documentPointFromViewportPoint } from '@/core/view-geometry'
 import { drawingSizePreviewTargetForDrag } from '@/core/canvas-input'
 import { canvasStatusTextColor, transparencyColorAt } from '@/core/canvas-visuals'
-import { publishSelectionSizePreview } from '@/components/selection-size-preview-events'
+import { publishSelectionSizePreview, type SelectionSizePreviewDetail } from '@/components/selection-size-preview-events'
+import type { CanvasInputState } from '@/core/canvas-input'
 import type * as React from 'react'
 import type { DocumentSession } from '@/store/workspace-types'
 
@@ -48,11 +49,7 @@ export function renderCanvasStatus({
   activeTheme: import('@/core/theme').ResolvedTheme
   inputRef: React.RefObject<import('@/core/canvas-input').CanvasInputState>
   currentSession: DocumentSession
-  publishedSelectionSizePreviewRef: React.RefObject<{
-    width: number
-    height: number
-    toolDetails?: string | null
-  } | null>
+  publishedSelectionSizePreviewRef: React.RefObject<SelectionSizePreviewDetail | null>
   session: DocumentSession
   t: (key: import('@/locales/contracts').TranslationKey, params?: import('@/locales/contracts').TranslationParams) => string
   drawSelectionOverlay: () => void
@@ -83,13 +80,26 @@ export function renderCanvasStatus({
     activeTheme.variables['--theme-selection-outline-light']
   )
   displayContext.font = '12px ui-monospace, SFMono-Regular, Consolas, monospace'
-  const selectionSizeTarget = drawingSizePreviewTargetForDrag(inputRef.current.drag, currentSession.shapeRatio)
+  publishCanvasPointerStatus(inputRef.current, session, currentSession.shapeRatio, publishedSelectionSizePreviewRef)
+  displayContext.fillText(`${document.width} x ${document.height}`, 12, statusBaselineY)
+  if (view.mirrored || view.mirroredVertical) {
+    const mirrorLabel =
+      view.mirrored && view.mirroredVertical ? t('canvas.mirror.both') : view.mirrored ? t('canvas.mirror.horizontal') : t('canvas.mirror.vertical')
+    displayContext.fillText(t('canvas.mirror.current', { label: mirrorLabel }), 12, statusBaselineY - 18)
+  }
+  drawSelectionOverlay()
+  brushPreviewDrawRef.current()
+}
+
+export function publishCanvasPointerStatus(input: CanvasInputState, session: DocumentSession, shapeRatio: DocumentSession['shapeRatio'],
+  published: React.RefObject<SelectionSizePreviewDetail | null>): void {
+  const selectionSizeTarget = drawingSizePreviewTargetForDrag(input.drag, shapeRatio)
   const selectionSizePreview = selectionSizeTarget
     ? { width: Math.max(1, Math.round(selectionSizeTarget.width)), height: Math.max(1, Math.round(selectionSizeTarget.height)) }
     : null
-  const previousSelectionSizePreview = publishedSelectionSizePreviewRef.current
-  const drag = inputRef.current.drag
-  const point = inputRef.current.pointer.point
+  const previous = published.current
+  const drag = input.drag
+  const point = input.pointer.point
   const toolNames: Record<string, string> = {
     pencil: '铅笔', brush: '画笔', eraser: '橡皮擦', line: '直线', shape: '形状', fill: '填充',
     gradient: '渐变', picker: '取色器', move: '移动', marquee: '矩形选区', lasso: '套索',
@@ -112,20 +122,8 @@ export function renderCanvasStatus({
       return `${cursor} · 起点 ${formatPoint(drag.start)} · 终点 ${formatPoint(drag.last)}${size}`
     return `${cursor} · 起点 ${formatPoint(drag.start)} · 位移 (${Math.round(dx)}, ${Math.round(dy)})`
   })()
-  if (previousSelectionSizePreview?.width !== selectionSizePreview?.width || previousSelectionSizePreview?.height !== selectionSizePreview?.height) {
-    publishedSelectionSizePreviewRef.current = selectionSizePreview ? { ...selectionSizePreview, toolDetails } : null
-    publishSelectionSizePreview({ documentId: session.document.id, size: selectionSizePreview, toolDetails })
-  } else if (previousSelectionSizePreview?.toolDetails !== toolDetails) {
-    publishSelectionSizePreview({ documentId: session.document.id, size: selectionSizePreview, toolDetails })
-  }
-  displayContext.fillText(`${document.width} x ${document.height}`, 12, statusBaselineY)
-  if (view.mirrored || view.mirroredVertical) {
-    const mirrorLabel =
-      view.mirrored && view.mirroredVertical ? t('canvas.mirror.both') : view.mirrored ? t('canvas.mirror.horizontal') : t('canvas.mirror.vertical')
-    displayContext.fillText(t('canvas.mirror.current', { label: mirrorLabel }), 12, statusBaselineY - 18)
-  }
-  drawSelectionOverlay()
-  // Keep the brush cursor on its own surface. This call is cheap and also
-  // clears the overlay when a tool/view change makes the fast path invalid.
-  brushPreviewDrawRef.current()
+  if (previous?.documentId === session.document.id && previous.toolDetails === toolDetails &&
+    previous.size?.width === selectionSizePreview?.width && previous.size?.height === selectionSizePreview?.height) return
+  published.current = { documentId: session.document.id, size: selectionSizePreview, toolDetails }
+  publishSelectionSizePreview(published.current)
 }

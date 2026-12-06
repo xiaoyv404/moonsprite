@@ -103,7 +103,7 @@ export interface CanvasRenderContext {
     brushPreviewCompositeCacheRef: React.RefObject<BrushPreviewCompositeCache | null>
     moveLayerContentPreviewRef: React.RefObject<import('@/components/canvas-move-selection').CanvasMoveLayerContentPreview | null>
     autoSlicePreviewRef: React.RefObject<import('@shared/types-selection').SelectionRect[] | null>
-    publishedSelectionSizePreviewRef: React.RefObject<{ width: number; height: number } | null>
+    publishedSelectionSizePreviewRef: React.RefObject<import('./selection-size-preview-events').SelectionSizePreviewDetail | null>
     brushPreviewDrawRef: React.RefObject<() => void>
     publishedCanvasPreviewRef: React.RefObject<import('@/core/canvas-preview-lifecycle').CanvasPreviewSnapshot | null>
     moveLayerClickFlashTimerRef: React.RefObject<number | null>

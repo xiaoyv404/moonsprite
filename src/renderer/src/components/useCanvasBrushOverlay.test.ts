@@ -45,7 +45,7 @@ it.each([
     localContinuousPointAt: (x: number, y: number) => ({ x, y }),
     activeLayer: layer, interfaceScale: 1, modifierActive: () => false,
     brushPreviewOverlaySupported: result.current.brushPreviewOverlaySupported,
-    scheduleBrushPreviewOverlay: scheduleOverlay, scheduleDraw, moveQuickSampling: () => false
+    scheduleBrushPreviewOverlay: scheduleOverlay, scheduleDraw, scheduleHoverStatus: vi.fn(), moveQuickSampling: () => false
   } as unknown as Parameters<typeof createCanvasPointerMove>[0])
   for (const brushPreviewMode of ['full', 'edge', 'full-edge'] as const) {
     Object.assign(ports, { brushPreviewMode })
@@ -101,7 +101,7 @@ it.each(['pencil', 'eraser'] as const)('keeps solid %s hover and drawing on the 
     localContinuousPointAt: (clientX: number, clientY: number) => ({ x: clientX, y: clientY }),
     activeLayer: session.document.layers[0], interfaceScale: 1, modifierActive: () => false,
     brushPreviewOverlaySupported: result.current.brushPreviewOverlaySupported,
-    scheduleBrushPreviewOverlay: scheduleOverlay, scheduleDraw, moveQuickSampling: () => false,
+    scheduleBrushPreviewOverlay: scheduleOverlay, scheduleDraw, scheduleHoverStatus: vi.fn(), moveQuickSampling: () => false,
     strokeInput: { moveRaster: vi.fn(() => true) }
   } as unknown as Parameters<typeof createCanvasPointerMove>[0])
   session.lastPencilPoint = { x: 80, y: 128 }

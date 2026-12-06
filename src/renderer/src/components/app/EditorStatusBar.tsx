@@ -24,14 +24,14 @@ export const EditorStatusBar = memo(function EditorStatusBar({ homeOpen, resourc
     setSelectionSizePreview(null)
     const updateSelectionSizePreview = (event: Event): void => {
       const detail = (event as CustomEvent<SelectionSizePreviewDetail>).detail
-      if (detail.documentId === sessionId) setSelectionSizePreview(detail.size ? detail : null)
+      if (detail.documentId === sessionId) setSelectionSizePreview(detail)
     }
     window.addEventListener(SELECTION_SIZE_PREVIEW_EVENT, updateSelectionSizePreview)
     return () => window.removeEventListener(SELECTION_SIZE_PREVIEW_EVENT, updateSelectionSizePreview)
   }, [sessionId])
   void renderKey
   const displayedSelectionSize = selectionSizePreview?.documentId === sessionId
-    ? selectionSizePreview.size
+    ? selectionSizePreview.size ?? session?.selection
     : session?.selection ?? null
 
   return <PerformanceProfiler id="EditorStatusBar"><footer className="statusbar">

@@ -10,6 +10,7 @@ import { useCanvasSymmetryControls } from './useCanvasSymmetryControls'
 import { useCanvasInteractionCancel } from './useCanvasInteractionCancel'
 import { createCanvasPointerDown } from './canvas-pointer-down'
 import { createCanvasPointerMove } from './canvas-pointer-move'
+import { publishCanvasPointerStatus } from './canvas-render-status'
 import { createCanvasPointerUp } from './canvas-pointer-up'
 import { createCanvasSamplingStart } from './canvas-sampling-start'
 import { createCanvasRasterStart } from './canvas-raster-start'
@@ -185,7 +186,12 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
   const requestDrawRef = useRef<() => void>(() => {})
   const refreshPenCursorRef = useRef<() => void>(() => {})
   const selectionOverlayDrawRef = useRef<() => void>(() => {})
-  const publishedSelectionSizePreviewRef = useRef<{ width: number; height: number } | null>(null)
+  const publishedSelectionSizePreviewRef = useRef<import('./selection-size-preview-events').SelectionSizePreviewDetail | null>(null)
+  const hoverStatusFrame = useRef<number | null>(null)
+  useLayoutEffect(() => () => {
+    if (hoverStatusFrame.current !== null) window.cancelAnimationFrame(hoverStatusFrame.current)
+    hoverStatusFrame.current = null
+  }, [session.document.id])
   const lineAnchorHistoryRef = useRef<LineAnchorHistory | null>(null)
   const activeViewDrag = inputRef.current.drag?.kind === 'pan' || inputRef.current.drag?.kind === 'zoom-drag' || inputRef.current.drag?.kind === 'rotate-view'
   const {
@@ -1371,6 +1377,14 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     get startRaster() { return startRaster }
   })
   const handlePointerMove = createCanvasPointerMove({
+    scheduleHoverStatus() {
+      if (hoverStatusFrame.current !== null) return
+      hoverStatusFrame.current = window.requestAnimationFrame(() => {
+        hoverStatusFrame.current = null
+        const current = liveInputSession()
+        if (inputRef.current.pointer.visible && !inputRef.current.drag) publishCanvasPointerStatus(inputRef.current, current, current.shapeRatio, publishedSelectionSizePreviewRef)
+      })
+    },
     get useLocalCursors() { return canvasPreferences.useLocalCursors },
     get inputRef() { return inputRef },
     get navigationInput() { return navigationInput },

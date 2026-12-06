@@ -33,7 +33,7 @@ it.each(['line', 'curve'] as const)('adjusts %s brush size with modifier movemen
     activeLayer: session.document.layers[0], interfaceScale: 1,
     modifierActive: (event: Pick<KeyboardEvent, 'ctrlKey' | 'altKey'>) => event.ctrlKey && event.altKey,
     brushPreviewOverlaySupported: () => true,
-    scheduleBrushPreviewOverlay: scheduleOverlay, scheduleDraw, moveQuickSampling: () => false
+    scheduleBrushPreviewOverlay: scheduleOverlay, scheduleDraw, scheduleHoverStatus: vi.fn(), moveQuickSampling: () => false
   } as unknown as Parameters<typeof createCanvasPointerMove>[0])
   const moveAt = (clientX: number, sizing = true) => {
     const event = { clientX, clientY: 16, ctrlKey: sizing, altKey: sizing, metaKey: false, shiftKey: false, buttons: 0, pointerId: 1, pointerType: 'pen', pressure: 0, getCoalescedEvents: readCoalescedSamples }
@@ -119,7 +119,7 @@ it.each(['K', 'Ctrl+Alt', 'Space', 'Ctrl+K', 'Win', 'MouseBack'])('uses configur
     activeLayer: session.document.layers[0], interfaceScale: 1,
     modifierActive: hook.result.current.modifierActive,
     brushPreviewOverlaySupported: () => true,
-    scheduleBrushPreviewOverlay: vi.fn(), scheduleDraw: vi.fn(), moveQuickSampling: () => false
+    scheduleBrushPreviewOverlay: vi.fn(), scheduleDraw: vi.fn(), scheduleHoverStatus: vi.fn(), moveQuickSampling: () => false
   } as unknown as Parameters<typeof createCanvasPointerMove>[0])
   for (const clientX of [16, 32]) {
     const event = { ...modifiers, clientX, clientY: 16, buttons: 0, pointerId: 1, pointerType: 'mouse', pressure: 0 }

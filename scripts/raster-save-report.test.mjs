@@ -15,6 +15,11 @@ const events = [
   event('recovery.autosave','operation-end',{ operationId:'save', outcome:'ok' })
 ]
 const timed = { workerToRendererOffsetMs:40, rehydrateStartMs:2, rehydrateMs:1, resourcesStartMs:4, resourcesMs:8, zipStartMs:15, zipMs:1 }
+test('sums copy batches but counts an overlapping frame only once', () => {
+  const batch = worker('copy',{ domain:'renderer', timing:'sync', startTimeMs:37, durationMs:2, copiedBytes:256 })
+  const [save] = rasterSaveReport({save:true, data, events:[...events, batch]}).summary.saves
+  assert.equal(save.copiedBytes, 4352); assert.equal(save.copyMs, 7); assert.deepEqual(save.overlappingFrameMs, [30])
+})
 test('aligns only correlated measurements, converts trace times to microseconds, omits context', () => {
   const r = rasterSaveReport({ save:true, data, events:[...events,worker('worker-encode',timed),
     event('recovery.native.write','operation-stage',{ saveId:'other', requestMs:999 }),

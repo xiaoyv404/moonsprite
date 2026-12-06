@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url'
 
 const finite = Number.isFinite
 const nonnegative = n => finite(n) && n >= 0
-const stages = ['prepare', 'copy', 'worker-ready', 'post-message']
+const stages = ['prepare', 'tile-manifest', 'copy', 'worker-ready', 'post-message']
 const workerStages = ['rehydrate', 'resources', 'zip']
 const nativeStages = ['request', 'queue', 'archive', 'metadata']
 
@@ -43,9 +43,9 @@ export function rasterSaveReport(run, { requireNative = false } = {}) {
     const encStages = encoder ? events.filter(e => e.name === encoder.name && e.kind === 'operation-stage' && e.detail.operationId === encoder.detail.operationId) : []
     const sync = encStages.filter(e => e.detail.domain === 'renderer' && e.detail.timing === 'sync' && stages.includes(e.detail.stage))
     for (const {detail: d} of sync) span(4, d.stage, d.startTimeMs, d.durationMs, { save: index })
-    const copy = sync.find(e => e.detail.stage === 'copy')?.detail
-    if (!copy || !nonnegative(copy.copiedBytes)) issues.add('missing-copy')
-    if (copy && (copy.startTimeMs < sample.startTimeMs || copy.startTimeMs + copy.durationMs > sample.endTimeMs)) issues.add('copy-outside-capture')
+    const copies = sync.filter(e => e.detail.stage === 'copy').map(e => e.detail)
+    if (!copies.length || copies.some(c => !nonnegative(c.copiedBytes))) issues.add('missing-copy')
+    if (copies.some(c => c.startTimeMs < sample.startTimeMs || c.startTimeMs + c.durationMs > sample.endTimeMs)) issues.add('copy-outside-capture')
     const worker = encStages.find(e => e.detail.stage === 'worker-encode'), w = worker?.detail
     const post = sync.find(e => e.detail.stage === 'post-message')?.detail
     const durations = {}, overlap = []
@@ -58,14 +58,15 @@ export function rasterSaveReport(run, { requireNative = false } = {}) {
       if (!post || !nonnegative(localStart) || !finite(w?.workerToRendererOffsetMs) || !nonnegative(duration) || !nonnegative(t) || t < post.startTimeMs - 1 || t + duration > worker.monotonicMs + 1) { aligned = false; continue }
       span(5, key, t, duration, { save: index })
     }
-    if (copy) for (let i = 0; i < intervals.frame.length; i += 2) {
+    for (let i = 0; i < intervals.frame.length; i += 2) {
       const t = intervals.frame[i], d = intervals.frame[i + 1]
-      if (copy.durationMs > 0 && d > 0 && t < copy.startTimeMs + copy.durationMs && t + d > copy.startTimeMs) overlap.push(d)
+      if (d > 0 && copies.some(c => c.durationMs > 0 && t < c.startTimeMs + c.durationMs && t + d > c.startTimeMs)) overlap.push(d)
     }
     const native = forSave.find(e => e.name === 'recovery.native.write')?.detail
     const nativeMs = Object.fromEntries(nativeStages.map(k => [k, nonnegative(native?.[`${k}Ms`]) ? native[`${k}Ms`] : null]))
     if (requireNative && Object.values(nativeMs).includes(null)) issues.add('missing-native-write')
-    saves.push({ index, copyMs: copy?.durationMs ?? null, copiedBytes: copy?.copiedBytes ?? null, overlappingFrameMs: overlap,
+    saves.push({ index, copyMs: copies.length ? copies.reduce((n, c) => n + c.durationMs, 0) : null,
+      copiedBytes: copies.length && copies.every(c => nonnegative(c.copiedBytes)) ? copies.reduce((n, c) => n + c.copiedBytes, 0) : null, overlappingFrameMs: overlap,
       workerMs: durations, workerClockAligned: aligned, nativeMs })
   }
   return { summary: { version: 1, save, refreshHz: sample.refreshHz, segments: sample.segments, invalidTimestamps: sample.invalidTimestamps,

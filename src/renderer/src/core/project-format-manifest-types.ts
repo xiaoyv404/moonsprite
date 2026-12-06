@@ -335,6 +335,7 @@ export interface ProjectEncodeWorkerResult {
 
 export interface ProjectEncodeWorkerResponse {
   id: number
+  progress?: import('./project-tile-transfer').TileReply
   result?: ProjectEncodeWorkerResult
   error?: string
 }

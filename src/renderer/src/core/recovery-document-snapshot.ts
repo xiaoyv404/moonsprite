@@ -5,7 +5,9 @@ import { projectDocumentForWorkerTransfer } from './project-save-transfer'
 import { assignTiledStorage, publishedRaster, tiledContentIdentity } from './raster-storage/surface'
 import { rehydrateRuntimeRasterDocument } from './runtime-raster'
 
-const surfaces = (doc: SpriteDocument): AnimationCelSurface[] => [
+const recoverySnapshots = new WeakSet<SpriteDocument>()
+export const isRecoverySnapshot = (doc: SpriteDocument): boolean => recoverySnapshots.has(doc)
+export const snapshotSurfaces = (doc: SpriteDocument): AnimationCelSurface[] => [
   ...doc.layers,
   ...(doc.animation?.cels.flatMap(cel => cel.surface ? [cel.surface] : []) ?? []),
   ...(doc.animation?.layerMasks?.map(entry => entry.mask) ?? []),
@@ -15,10 +17,10 @@ const surfaces = (doc: SpriteDocument): AnimationCelSurface[] => [
 /** Called only at queue execution. No live surface or metadata may be read
  * after yielding. Legacy-only documents keep their existing transfer path. */
 export function captureRecoveryDocument(source: SpriteDocument): SpriteDocument | null {
-  const live = surfaces(source)
+  const live = snapshotSurfaces(source)
   if (!live.some(surface => publishedRaster(surface))) return null
   const view = projectDocumentForWorkerTransfer(source)
-  const slots = surfaces(view)
+  const slots = snapshotSurfaces(view)
   // Remove tiled accessors from the temporary wrappers, not the document.
   // structuredClone then owns all mutable metadata and residual legacy data
   // (including shared buffers/subviews) without touching published pixels.
@@ -26,7 +28,7 @@ export function captureRecoveryDocument(source: SpriteDocument): SpriteDocument 
     if (publishedRaster(live[i])) slots[i].pixels = slots[i].format === 'rgba' ? new Uint8ClampedArray(0) : new Uint32Array(0)
   }
   const snapshot = structuredClone(view)
-  const captured = surfaces(snapshot), owners = new Map<object, AnimationCelSurface>()
+  const captured = snapshotSurfaces(snapshot), owners = new Map<object, AnimationCelSurface>()
   for (let i = 0; i < live.length; i++) {
     const identity = tiledContentIdentity(live[i])
     if (!identity) continue
@@ -38,5 +40,6 @@ export function captureRecoveryDocument(source: SpriteDocument): SpriteDocument 
   }
   snapshot.layers.forEach((layer, i) => setLayerStorageOrigin(layer, getLayerStorageOrigin(source.layers[i])))
   rehydrateRuntimeRasterDocument(snapshot)
+  recoverySnapshots.add(snapshot)
   return snapshot
 }

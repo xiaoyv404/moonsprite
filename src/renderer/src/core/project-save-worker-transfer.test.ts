@@ -8,12 +8,17 @@ import type { ProjectEncodeWorkerPayload, ProjectEncodeWorkerResponse } from './
 import { projectDocumentForWorkerTransfer, projectDocumentTransferables } from './project-save-transfer'
 import { captureRecoveryDocument } from './recovery-document-snapshot'
 import { publishedRaster } from './raster-storage/surface'
+import { tileBatchBytes, type TileRequest } from './project-tile-transfer'
+import { withPackedRasterPointEdit } from './raster-packed-edit'
+import { readSurfacePackedRegion } from './runtime-raster'
 import { assignRasterStorage, installRuntimeRaster, readSurfacePackedLocal, surfacePixelsMaterialized } from './runtime-raster'
 import { encodePng } from './png-encode'
 import { configureRuntimeDiagnostics, setRuntimeDiagnosticCollection, type RuntimeDiagnosticEvent } from './runtime-diagnostics'
 
 type Request = { id: number; payload: ProjectEncodeWorkerPayload }
-let workerHandler: (event: MessageEvent<Request>) => void
+let workerHandler: (event: MessageEvent<Request | TileRequest>) => void
+type WireEvent = { kind: string; seq?: number; ids?: number[]; bytes?: number; surfaceBytes?: number }
+let trace: WireEvent[] | undefined
 let instance: TransportWorker
 
 // Actual structured-clone message transport and the production worker handler.
@@ -28,21 +33,31 @@ class TransportWorker {
 
   constructor() {
     instance = this
-    this.channel.port2.on('message', (request: Request) => {
-      this.received = request
-      workerHandler({ data: request } as MessageEvent<Request>)
+    this.channel.port2.on('message', (request: Request | TileRequest) => {
+      if ('payload' in request) this.received = request
+      workerHandler({ data: request } as MessageEvent<Request | TileRequest>)
     })
     this.channel.port1.on('message', (data: ProjectEncodeWorkerResponse) => {
+      trace?.push(data.progress ?? { kind: data.error ? 'error' : 'result' })
       this.onmessage?.({ data } as MessageEvent<ProjectEncodeWorkerResponse>)
     })
   }
 
-  postMessage(request: Request): void {
+  postMessage(request: Request | TileRequest, transfer: ArrayBuffer[] = []): void {
     if (this.failNextPost) {
       this.failNextPost = false
       throw new Error('test transport failure')
     }
-    this.channel.port1.postMessage(request)
+    if (trace && 'kind' in request) {
+      if (request.kind === 'tiles') {
+        expect(transfer).toEqual(request.tiles.map(t => t.words.buffer))
+        trace.push({ kind: 'tiles', seq: request.seq, ids: request.tiles.map(t => t.id), bytes: transfer.reduce((n, b) => n + b.byteLength, 0) })
+      } else if (request.kind === 'begin') {
+        const d = request.payload.document
+        trace.push({ kind: 'begin', surfaceBytes: d.layers[0].pixels.byteLength + d.animation!.cels[0].surface!.pixels.byteLength })
+      } else trace.push({ kind: request.kind })
+    }
+    this.channel.port1.postMessage(request, transfer)
   }
 
   terminate(): void {
@@ -81,6 +96,44 @@ const sparseDocument = (format: 'rgba' | 'indexed') => {
 }
 
 describe('project save worker transport', () => {
+  it.each(['rgba', 'indexed'] as const)('uploads only the modified %s tile on the second recovery and independently decodes both archives', async format => {
+    vi.stubEnv('VITE_MOONSPRITE_TILED_RASTER', '1')
+    try {
+      // 65 populated tiles force multiple ACKs even on a fast machine. The
+      // last tile has a partial row, so its upload must not contain padding.
+      const width = 4097, height = 64, doc = createDocument('incremental recovery', width, height, format), layer = doc.layers[0]
+      const expected = new Uint32Array(width * height), ink = format === 'rgba' ? 0xff3355aa : 1
+      withPackedRasterPointEdit(layer, edit => {
+        for (let x = 0; x < width; x += 64) edit.write(x, expected[x] = ink)
+      })
+      const save = async (ids: number[]) => {
+        trace = []
+        const archive = await encodeProjectAsync(captureRecoveryDocument(doc)!, { includePreview: false })
+        const batches = trace.filter(e => e.kind === 'tiles')
+        expect(trace[0]).toEqual({ kind: 'begin', surfaceBytes: 0 })
+        expect(trace[1]).toEqual({ kind: 'missing', ids })
+        expect(batches.flatMap(e => e.ids)).toEqual(ids)
+        expect(trace.map(e => [e.kind, e.seq])).toEqual([['begin', undefined], ['missing', undefined], ...batches.flatMap((_, i) => [['tiles', i + 1], ['ack', i + 1]]), ['commit', undefined], ['result', undefined]])
+        for (const batch of batches) expect(batch.bytes!).toBeLessThanOrEqual(tileBatchBytes)
+        return { archive, bytes: batches.reduce((n, b) => n + b.bytes!, 0), batches: batches.length }
+      }
+      const firstWords = expected.slice(), firstIds = [...publishedRaster(layer)!.tiles()].map(t => t.id)
+      expect(firstIds).toHaveLength(65)
+      const first = await save(firstIds)
+      expect(first.bytes).toBe(1048832); expect(first.batches).toBeGreaterThan(1)
+      withPackedRasterPointEdit(layer, edit => edit.write(width - 1, expected[width - 1] = format === 'rgba' ? 0xff123456 : 2))
+      const changed = [...publishedRaster(layer)!.tiles()].filter(t => !firstIds.includes(t.id))
+      expect(changed.map(t => t.index)).toEqual([64])
+      const second = await save([changed[0].id])
+      expect(second.bytes).toBe(256); expect(second.batches).toBe(1)
+      for (const [file, words] of [[first.archive, firstWords], [second.archive, expected]] as const) {
+        const restored = decodeProject(file)
+        for (const surface of [restored.layers[0], restored.animation!.cels[0].surface!]) {
+          expect(Buffer.from(readSurfacePackedRegion(surface, 0, 0, width, height).buffer).equals(Buffer.from(words.buffer))).toBe(true)
+        }
+      }
+    } finally { trace = undefined; vi.unstubAllEnvs() }
+  })
   it('reports actual transfer bytes and separate worker timings when diagnostics are enabled', async () => {
     const events: RuntimeDiagnosticEvent[] = []
     setRuntimeDiagnosticCollection(true)

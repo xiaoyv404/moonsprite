@@ -1,5 +1,7 @@
 import type { ProjectEncodeWorkerPayload, ProjectEncodeWorkerResponse, ProjectEncodeWorkerResult } from './project-format-manifest-types'
 import { projectDocumentForWorkerTransfer, projectDocumentTransferables } from './project-save-transfer'
+import { isRecoverySnapshot } from './recovery-document-snapshot'
+import { prepareTileUpload, type TileReply } from './project-tile-transfer'
 import { beginRuntimeDiagnosticOperation, measureRuntimeDiagnostic, runtimeDiagnosticsActive, type RuntimeDiagnosticOperation } from './runtime-diagnostics'
 
 let projectEncodeWorker: Worker | null = null
@@ -13,6 +15,7 @@ const pendingProjectEncodes = new Map<
     reject: (error: Error) => void
     diagnostic: RuntimeDiagnosticOperation | null
     timeout: ReturnType<typeof setTimeout>
+    upload?: ReturnType<typeof prepareTileUpload>
   }
 >()
 
@@ -38,6 +41,26 @@ const ensureProjectEncodeWorker = (): Worker => {
     }
     const request = pendingProjectEncodes.get(event.data.id)
     if (!request) return
+    const { id, progress } = event.data
+    if (progress) {
+      const active = () => projectEncodeWorker === worker && pendingProjectEncodes.get(id) === request
+      const advance = (reply: TileReply) => {
+        if (!request.upload) throw new Error('Unexpected tile progress')
+        return request.upload.advance(reply, id, (msg, transfer) => worker.postMessage(msg, transfer), active, request.diagnostic)
+      }
+      Promise.resolve().then(() => { if (active()) return advance(progress) }).catch(error => {
+        if (!active()) return
+        try { worker.postMessage({ kind: 'abort', id }) } catch (failure) {
+          resetProjectEncodeWorker(new Error(`Project snapshot abort failed: ${failure}`)); return
+        }
+        pendingProjectEncodes.delete(id); clearTimeout(request.timeout)
+        request.diagnostic?.finish('error', { message: String(error) }); request.reject(error)
+      })
+      return
+    }
+    if (event.data.result && request.upload && !request.upload.committed) {
+      resetProjectEncodeWorker(new Error('Premature project snapshot result')); return
+    }
     pendingProjectEncodes.delete(event.data.id)
     clearTimeout(request.timeout)
     if (event.data.result) {
@@ -100,6 +123,13 @@ export const encodeProjectInWorker = (payload: ProjectEncodeWorkerPayload, encod
         }
       }
       const document = syncStage('prepare', () => projectDocumentForWorkerTransfer(payload.document))
+      if (isRecoverySnapshot(payload.document)) {
+        const upload = syncStage('tile-manifest', () => prepareTileUpload(document))
+        pendingProjectEncodes.get(id)!.upload = upload
+        const worker = syncStage('worker-ready', ensureProjectEncodeWorker)
+        syncStage('post-message', () => worker.postMessage({ kind: 'begin', id, owners: upload.owners, payload: { ...payload, document, diagnosticTiming: !!diagnostic } }))
+        return
+      }
       let copiedBytes = 0, uniqueBuffers = 0
       const transferables = syncStage('copy', () => {
         const buffers = projectDocumentTransferables(document)

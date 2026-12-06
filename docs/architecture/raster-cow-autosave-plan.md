@@ -234,6 +234,12 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 ### 8.2 已验证的迁移单元
 
+**恢复快照的 Worker 增量传输：** 生产客户端对已捕获的文档发送 `begin`（元数据、逻辑 owner 的槽位与瓦片版本清单），Worker 按本实例的缓存回复 `missing`。UI 让出执行权后复制缺失瓦片，以 transfer list 发送独立副本；每批上限 1 MiB，处理一个瓦片后检查 2 ms 预算，匹配序号的 ACK 到达才开始下一批。Worker 用 64 MiB LRU 跨请求复用数据；执行中的请求保留固定引用，即使发生淘汰，完整请求仍可提交。`commit` 才重建编码用的栅格并写出完整归档。普通保存沿用原协议。混合快照中的非瓦片资产仍随 `begin` 克隆。
+
+**消息与文件证据：** `project-save-worker-transfer.test.ts` 使用 MessageChannel 的实际 transfer list、生产客户端和 Worker 处理器，验证 `begin → missing → (tiles → ack)* → commit → result`。RGBA、Indexed 各在 4097×64 图层连续保存两份快照。首次各传 65 个瓦片、1,048,832 字节（必须多批）；仅修改最右侧一个像素，第二次缺失和上传的 ID 均恰好为更改后的瓦片 ID，1 批、256 字节（1×64 边缘瓦片）。两次 `begin` 中图层和活动 Cel 均为零像素字节。两份文件各自独立读回，图层与 Cel 全图逐像素一致。此处计数仅为瓦片负载，不含清单和文件大小。`project-tile-cache.test.ts` 另验证淘汰后在途快照仍可提交、缓存重置后重新报缺、缺失数据不能提交。报告汇总每批复制耗时/字节，同一帧只计一次；2 ms 是调度预算，桌面帧及输入延迟仍待同条件复测。
+
+复验：`VITE_MOONSPRITE_TILED_RASTER=1 pnpm check:dev -- --risk=high src/renderer/src/core/{project-tile-transfer.ts,project-save-worker-client.ts,project-format-manifest-types.ts,recovery-document-snapshot.ts,project-save-worker-transfer.test.ts} src/renderer/src/workers/{project-encode.worker.ts,project-tile-cache.ts,project-tile-cache.test.ts} src/renderer/src/store/recovery-service.test.ts scripts/raster-save-report.mjs`：模块边界、完整类型检查、3 文件 31 项通过；`node --test scripts/raster-save-report.test.mjs`：4 项通过。
+
 **恢复队列的文档级捕获（试验开关）：** `RecoveryService.saveTarget` 在录像持久化完成后、下一次让出执行权之前，同步读取当前会话修订、文档元数据、存储原点和瓦片版本。`captureRecoveryDocument` 为每个逻辑内容创建独立的快照 owner；链接成员共用该 owner，继续编辑和编码时展开快照都不会改写另一侧的内容。捕获时不会读瓦片的裸像素；仍可变的蒙版、旧栅格和其他资源在去除瓦片访问器的元数据图上结构化克隆。只在队列执行中创建快照；无瓦片版本或关闭开关时沿用原保存路径。诊断阶段 `snapshot-captured` 记录同步耗时和捕获的修订。
 
 **归档读回证据：** `recovery-service.test.ts` 在捕获后暂停编码，使用生产画笔修改链接帧，切到普通副本帧再次绘画并改名、改调色板。两种格式各读回两份 `.moonsprite`，对三帧及活动投影进行 132×69 全图逐像素对照；第一份与捕获时一致，第二份记录后续编辑，相同修订不再写第三份。`project-save-worker-transfer.test.ts` 另经消息传输和生产 Worker 处理器验证混合文档中捕获的稠密蒙版、图层原点和实时瓦片不受编码影响。D3：`VITE_MOONSPRITE_TILED_RASTER=1 pnpm check:dev -- --risk=high src/renderer/src/core/{recovery-document-snapshot.ts,task-yield.ts,timelapse-task-yield.ts,project-save-worker-transfer.test.ts} src/renderer/src/store/{recovery-service.ts,workspace-commands-recovery.ts,recovery-service.test.ts,memory-lifecycle.test.tsx}`，模块边界、Web 类型检查、3 文件 45 项通过。此阶段编码传输仍可展开快照并复制整块缓冲区，尚无上传或桌面性能收益结论。

@@ -18,6 +18,7 @@ import type * as React from 'react'
 import type { DocumentSession } from '@/store/workspace-types'
 import { MoveLayerClickFlash, FreeTileInstanceFlash } from './canvas-stage-helpers'
 import { drawAnimationTweenPreview } from './animation-tween-preview'
+import { canFilterLayerFlash, drawFilteredLayerFlash } from './canvas-click-flash'
 
 type FreeTileSourceRef = NonNullable<ReturnType<typeof freeTileSourceForInstance>>
 
@@ -161,10 +162,16 @@ export function renderCanvasContent({
     return { canvas, bounds: visibleBounds }
   })()
   let paintedMoveLayerFlash: MoveLayerClickFlash | null = null
+  let moveLayerFlash = moveLayerClickFlashEnabled ? moveLayerClickFlashRef.current : null
+  if (moveLayerFlash && moveLayerFlash.expiresAt !== null && performance.now() >= moveLayerFlash.expiresAt) {
+    moveLayerClickFlashRef.current = null
+    moveLayerFlash = null
+  }
+  const filterFlash = moveLayerFlash && !isolatedLayerMask && !selectionPreviewOwner && !textPreview && canFilterLayerFlash(document, moveLayerFlash.layerId)
   for (const copy of repeatCopies) {
     if (copy.toX <= copy.fromX || copy.toY <= copy.fromY) continue
     const compositeStarted = isWorkspaceResizing() ? performance.now() : 0
-    measureRuntimeDiagnostic(
+    const drawContent = () => measureRuntimeDiagnostic(
       'canvas.composite',
       () =>
         compositeCacheRef.current.draw({
@@ -223,6 +230,10 @@ export function renderCanvasContent({
         }),
       () => ({ ...documentDiagnosticDetail(document), tool: currentSession.tool, gesture: activeDrag?.kind ?? 'none' })
     )
+    if (filterFlash) {
+      drawFilteredLayerFlash(context, drawContent)
+      paintedMoveLayerFlash = moveLayerFlash
+    } else drawContent()
     if (compositeStarted) recordWorkspaceResizeStage('composite', performance.now() - compositeStarted)
     context.save()
     clipCanvasCopy(context, copy)
@@ -242,12 +253,7 @@ export function renderCanvasContent({
       context.drawImage(textPreviewCanvas, textBoundary.left, textBoundary.top, textBoundary.width, textBoundary.height)
       context.restore()
     }
-    let moveLayerFlash = moveLayerClickFlashEnabled ? moveLayerClickFlashRef.current : null
-    if (moveLayerFlash && moveLayerFlash.expiresAt !== null && performance.now() >= moveLayerFlash.expiresAt) {
-      moveLayerClickFlashRef.current = null
-      moveLayerFlash = null
-    }
-    if (moveLayerFlash) {
+    if (moveLayerFlash && !filterFlash) {
       const layer = document.layers.find((candidate) => candidate.id === moveLayerFlash.layerId)
       if (layer) {
         const currentX = moveLayerFlash.bounds.x + layer.offsetX - moveLayerFlash.layerOffsetX

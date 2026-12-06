@@ -1,5 +1,6 @@
 import type { PaletteEntry } from '@shared/types-color'
 import type { RasterLayer } from '@shared/types-layer'
+import type { SpriteDocument } from '@shared/types-document'
 import type { SelectionRect } from '@shared/types-selection'
 import { deviceAlignedCanvasRect, deviceAlignedCoordinate, type CanvasDeviceScale } from '@/core/canvas-render-plan'
 import { getLayerContentRevision } from '@/core/document-model'
@@ -7,6 +8,25 @@ import { rasterStorageIdentity, visitSurfaceRasterRows } from '@/core/runtime-ra
 import type { RasterContext2D } from './canvas-selection-renderer'
 
 export interface CanvasClickFlashTiming { duration: number; expiresAt: number | null }
+
+/** A flattened image is a valid filter input only if it represents the clicked layer alone. */
+export function canFilterLayerFlash(doc: SpriteDocument, layerId: string): boolean {
+  if (doc.groups.length || doc.animation?.layerMasks?.length) return false
+  const layer = doc.layers.find(l => l.id === layerId)
+  return Boolean(layer?.visible && !layer.kind && !layer.layerStyles && !layer.clippingMask && !layer.groupId && layer.blendMode === 'normal'
+    && doc.layers.every(l => !l.visible || l === layer))
+}
+
+/** Fade as well as desaturate: grayscale artwork still flashes, including on
+ * WebViews without Canvas filter support. Never alter cached/source pixels. */
+export function drawFilteredLayerFlash(context: RasterContext2D, draw: () => void): void {
+  context.save()
+  try {
+    if ('filter' in context) context.filter = 'saturate(0)'
+    context.globalAlpha *= 0.5
+    draw()
+  } finally { context.restore() }
+}
 
 /** Start the lifetime only after the first frame containing the flash is drawn. */
 export function presentCanvasClickFlash(flash: CanvasClickFlashTiming, now: number): boolean {

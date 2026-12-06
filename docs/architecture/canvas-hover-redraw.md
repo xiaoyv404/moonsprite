@@ -56,3 +56,5 @@ pnpm exec vitest run src/renderer/src/components/{canvas-idle-hover,canvas-rende
 主画布请求为 0 时，预览层本身仍可能昂贵。普通实心铅笔的填色现在按笔尖缓存连续同宽行，移动时按画布边缘裁切，仍只填充一次，避免半透明颜色叠加。1024 px 方笔完整落在画布内时，30 次移动的填色矩形由逐行的 30,720 个减为 30 个。圆笔的矩形数取决于轮廓。这个计数不包括描边、Shift 连线或按住拖画的笔迹写入，也不是桌面帧率。
 
 复验：`pnpm exec vitest run src/renderer/src/components/{canvas-solid-tip-fill,useCanvasBrushOverlay}.test.ts`。覆盖分数缩放、非等比设备像素、画布裁切和前后覆盖像素对照。
+
+**按住拖画（圆形）**：直径 ≥64 px 的普通实心圆铅笔从实际写入取得每行的变化范围，在一次指针事件内合并为水平条带交给合成器。所有合并输入样本仍参与绘制；像素完美模式、重复视图、对称或非行写入沿用笔段范围刷新。512×512 RGBA 用例中，256 px 圆笔已落笔后连续横移三个 1 px 样本，提交的刷新面积之和小于一个 256×256 笔尖包围框的四分之一。用例另核对转弯后条带更新与整层像素一致，以及整笔撤销。该面积为缓存入口的矩形面积，不代表生产帧时间。复验：`pnpm exec vitest run src/renderer/src/components/canvas-raster-stroke.test.ts`。

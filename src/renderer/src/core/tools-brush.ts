@@ -206,7 +206,8 @@ export function paintBrush(
   brushDither?: BrushDitherSettings,
   angle = 0,
   optimizedRotation = true,
-  inkMode: InkMode = 'simple'
+  inkMode: InkMode = 'simple',
+  damage?: BrushSpanDamage
 ): void {
   const normalizedOpacityScale = Math.max(0, Math.min(1, Number.isFinite(opacityScale) ? opacityScale : 1))
   if (normalizedOpacityScale <= 0 && inkMode !== 'copy-alpha-color') return
@@ -308,6 +309,7 @@ export function paintBrush(
         rowDirtyRight = Math.max(rowDirtyRight, px + 1)
       }
       if (!rowChanged) return
+      damage?.span(py, rowDirtyLeft, rowDirtyRight)
       changed = true
       dirtyLeft = Math.min(dirtyLeft, rowDirtyLeft)
       dirtyTop = Math.min(dirtyTop, py)
@@ -357,6 +359,7 @@ export function paintBrush(
     if (occupancy && solidStampKey) lastBrushStampByEdit.set(edit, { key: solidStampKey, stampX, stampY, width: stamp.width, height: stamp.height, occupied: occupancy, selection })
     if (solidPointRecorder) edit.points = { indices: solidPointRecorder.indices, before: solidPointRecorder.before, after: solidPointRecorder.after, count: solidPointRecorder.count }
   })
+  damage?.fallback()
   const offsets = brushMaskOffsets(size, shape, texture, textureScale, stampX, stampY, imageBrush, imageBrushSettings, proceduralAntialiasStrength, brushPaintMode, patternOrigin?.x ?? stampX, patternOrigin?.y ?? stampY, brushDither, angle, optimizedRotation)
   for (const offset of offsets) {
     const scaledCoverage = Math.round(offset.coverage * normalizedOpacityScale)
@@ -457,7 +460,10 @@ export function paintBrush(
   if (edit.before.size > recordedPixelCount) markLayerContentChanged(layer)
 }
 
+/** Document coordinates of actual writes; right is exclusive. Non-span writers request the segment envelope. */
+interface BrushSpanDamage { span(y: number, left: number, right: number): void; fallback(): void }
 export interface BrushLineDynamics {
+  damage?: BrushSpanDamage
   fromSize?: number
   toSize?: number
   fromOpacityScale?: number
@@ -858,7 +864,7 @@ export function paintLine(
           dither: dynamics.gradient.dither
         }
       : undefined
-    paintBrush(document, layer, edit, pointX, pointY, pointSize, pointColor, shape, selection, texture, textureScale, imageBrush, imageBrushSettings, proceduralAntialiasStrength, brushPaintMode, patternOrigin, symmetryAxes, symmetryCenter, colorReplacement, opacityScale, dynamics?.coverageKey, dynamics?.overrideImageBrushColor, gradient, tileRepeatMode, brushDither, angle, optimizedRotation, inkMode)
+    paintBrush(document, layer, edit, pointX, pointY, pointSize, pointColor, shape, selection, texture, textureScale, imageBrush, imageBrushSettings, proceduralAntialiasStrength, brushPaintMode, patternOrigin, symmetryAxes, symmetryCenter, colorReplacement, opacityScale, dynamics?.coverageKey, dynamics?.overrideImageBrushColor, gradient, tileRepeatMode, brushDither, angle, optimizedRotation, inkMode, dynamics?.damage)
   }
   const maximumSize = Math.max(1, Math.round(Math.max(size, dynamics?.fromSize ?? size, dynamics?.toSize ?? size)))
   const maximumAngle = Math.max(Math.abs(dynamics?.fromAngle ?? 0), Math.abs(dynamics?.toAngle ?? 0))

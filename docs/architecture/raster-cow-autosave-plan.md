@@ -229,6 +229,27 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 本机原始证据（相对于 `$E=/private/var/folders/41/l7pd858j1z73nkpmh_w6rpk80000gn/T/opencode`）：基线 `native-raster-evidence-7nCmh4`，本次 `native-cow-replay-G2Jf2I/native-raster-evidence-ffvLX9`。两者均保留 20 个 `run-*-*.json`、逐轮 Perfetto 导出及 `frame-only-summary.json`。可用 `node scripts/raster-save-report.mjs "$E/native-cow-replay-G2Jf2I/native-raster-evidence-ffvLX9/run-1-0.json" NEW_OUTPUT_DIR --native` 单独复算；本次所有轮次仅报告 `incomplete-wait`、`incomplete-handler`。测试页无真实笔画输入，这两项须在具备输入采样条件时单独测量。
 
+**满瓦片连续保存（2026-12-06，`fe4f8852`）：** 在上述 Tauri 环境启用瓦片后端，同一窗口、文档和 Worker 连续保存 10 个修订。20 个 1024² RGBA 独立图层分别填满不透明纯色，共 5,120 个 16 KiB 瓦片（80 MiB 未压缩；归档内容易压缩）。每轮在一个图层改一个像素，检查只产生一个新瓦片 ID。每份文件经 Rust 写入后从 IPC 读回、独立解码，比对全部 20,971,520 个像素（含之前轮次的修改），10/10 通过。帧采集覆盖写入前 200 ms 到完成后约 110 ms，读回在采集结束后进行。无真实笔画输入。
+
+| 轮次 | 实传瓦片 / 批次 | UI 复制累计 ms | 帧 P95 / 最长 ms | 保存阶段内存采样峰值 MiB | 读回校验阶段峰值 MiB |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 5120 / 80 | 10 | 18 / 26 | 587.7 | 733.2 |
+| 2 | 1024 / 16 | 3 | 17 / 21 | 768.0 | 694.3 |
+| 3 | 1025 / 17 | 5 | 18 / 18 | 558.5 | 512.9 |
+| 4 | 1024 / 16 | 3 | 18 / 18 | 606.9 | 700.2 |
+| 5 | 1024 / 16 | 3 | 17 / 18 | 699.9 | 490.9 |
+| 6 | 1025 / 17 | 2 | 18 / 18 | 484.6 | 470.6 |
+| 7 | 1024 / 16 | 5 | 17 / 20 | 465.1 | 459.4 |
+| 8 | 1025 / 17 | 7 | 18 / 18 | 459.4 | 459.3 |
+| 9 | 1025 / 17 | 4 | 18 / 18 | 459.6 | 459.4 |
+| 10 | 1025 / 17 | 6 | 17 / 18 | 459.3 | 459.3 |
+
+从 `copy` 批次的 `copiedBytes/uniqueBuffers` 汇总并检查序号连续。64 MiB LRU 只能跨任务保留 4096 个瓦片，暖轮实际上传 **16 MiB 或 16 MiB + 16 KiB**，远多于变更本身。各轮最大单批复制读数均为 1 ms；正时长复制与 13–17 ms 帧间隔重合，更长的帧不能直接归因于复制。首次保存端到端 1423 ms，暖轮 768–1022 ms。
+
+内存用 macOS `proc_pid_rusage` 的 `ri_phys_footprint`，逐时间点合计宿主及由宿主负责的 WebContent、GPU、Networking 三个服务。全程 740 次采样，间隔中位 31.4 ms、最大 36.0 ms；报告的是采样峰值，包含运行时、历史读回分配等，并非单次保存的净分配。首轮保存前 264.7 MiB；第二轮保存前已达 761.0 MiB，保存时最高 768.0 MiB；末三轮保存峰值约 459 MiB，结束等待后的最后一个采样为 269.5 MiB。这 10 轮不能证明长期无泄漏。
+
+证据相对前述 `$E`：`dense-raster-Ka2a1f/{run.mjs,page.mjs,memory.py}`；`dense-raster-Ka2a1f/evidence-aySKTK/` 含 `run-0.json` 至 `run-9.json`、逐轮 trace、`memory.jsonl` 与 `summary.json`。使用 `node scripts/raster-save-report.mjs "$E/dense-raster-Ka2a1f/evidence-aySKTK/run-0.json" NEW_OUTPUT_DIR --native` 可单轮复算；全部报告仅缺 `wait`、`handler`。
+
 ### 8.1 生产写入与别名审计（第一批）
 
 以下按**最终写到哪份存储**分类。`markLayerContentChanged` 经 `detachRuntimeRaster` 展开/解绑稀疏元数据、增加内容版本，但返回的仍是原像素视图；它并不复制或撤销此前发出的 TypedArray。只修改这个函数不能实现 COW。

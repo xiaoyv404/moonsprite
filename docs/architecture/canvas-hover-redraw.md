@@ -58,3 +58,6 @@ pnpm exec vitest run src/renderer/src/components/{canvas-idle-hover,canvas-rende
 复验：`pnpm exec vitest run src/renderer/src/components/{canvas-solid-tip-fill,useCanvasBrushOverlay}.test.ts`。覆盖分数缩放、非等比设备像素、画布裁切和前后覆盖像素对照。
 
 **按住拖画（圆形）**：直径 ≥64 px 的普通实心圆铅笔从实际写入取得每行的变化范围，在一次指针事件内合并为水平条带交给合成器。所有合并输入样本仍参与绘制；像素完美模式、重复视图、对称或非行写入沿用笔段范围刷新。512×512 RGBA 用例中，256 px 圆笔已落笔后连续横移三个 1 px 样本，提交的刷新面积之和小于一个 256×256 笔尖包围框的四分之一。用例另核对转弯后条带更新与整层像素一致，以及整笔撤销。该面积为缓存入口的矩形面积，不代表生产帧时间。复验：`pnpm exec vitest run src/renderer/src/components/canvas-raster-stroke.test.ts`。
+**矩形工具的粗描边拖动调查（基线 `d6204edc`）**：`moveShape → updateShapePreview` 更新矩形后调度主帧；`renderCanvasShapePreview → unboundedShapePreview` 每帧重建预览。1 px 走轮廓路径；2–64 px 的 `rectangle-outline` 在 `rotatedShapePixelPoints` 中枚举实心外框，存在内框时再枚举实心内框、构造逐行 Set 并做差。`drawShapeContourPreview` 随后为各点做去重，在文档内且命中选区时逐像素取合成色并绘制。松手的 `paintShape` 也走上述粗描边几何生成，此外还需实际写入和记录历史。
+
+固定未旋转、直角的 512×512 矩形，只测一次拖动预览的几何生成，描边 1 / 2 / 16 / 64 px 的 Vitest 均值分别为 0.31 / 28.94 / 22.27 / 19.14 ms，输出 2,044 / 4,080 / 31,744 / 114,688 个点。2 px 时内外框最接近，生成几何反而比 64 px 贵；64 px 留给后续逐像素绘制的点最多。这些数值不含图层合成与 Canvas 绘制，不是桌面帧率。复验：`pnpm exec vitest bench src/renderer/src/core/rectangle-outline-preview.bench.ts --run`。优先方案：普通直角矩形用至多四个不重叠的条带表达内描边，在显示色恒定时裁剪并整条绘制；依赖底图的合成保留原语义。验收分别核对像素一致性、生产 Tauri 中持续拖动的帧间隔和松手提交耗时。

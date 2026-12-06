@@ -729,7 +729,12 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     canvasHeight
   })
   checkpoint('overlays-before-selection')
-  renderCanvasSelectionPreview({
+  const separateHover = canRenderToolPreview && !drag && !viewPreviewActive && !rotated && !view.mirrored && !view.mirroredVertical &&
+    (view.tileRepeatMode ?? 'off') === 'off' && !currentActiveLayer.kind && !currentSession.activeLayerMaskId && !currentSession.temporaryBrushCapture &&
+    !currentSession.freeTransformActive && !currentSession.pendingPaste && !sliceTool && !temporaryMovePreviewActive && !brushSizeAdjustmentPreviewActive &&
+    !inputRef.current.spaceHeld && !inputRef.current.sampling && baseSession.tool === currentSession.tool && session.tool === currentSession.tool &&
+    guideContext !== context && frameHoverTool(currentSession, brushPreviewMode)
+  const selectionPorts = {
     inputRef,
     magicPreviewFlash,
     drawSelectionPathPreview,
@@ -757,7 +762,8 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     repeatedDocumentPointsAt,
     selectionHitAt,
     drawSelectionCursorCorners
-  })
+  }
+  renderCanvasSelectionPreview(selectionPorts, separateHover && currentSession.tool === 'selection')
   checkpoint('overlays-selection-preview')
   const cursorPorts = {
     inputRef,
@@ -779,11 +785,6 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     previewColorAt,
     drag
   }
-  const separateHover = canRenderToolPreview && !drag && !viewPreviewActive && !rotated && !view.mirrored && !view.mirroredVertical &&
-    (view.tileRepeatMode ?? 'off') === 'off' && !currentActiveLayer.kind && !currentSession.activeLayerMaskId && !currentSession.temporaryBrushCapture &&
-    !currentSession.freeTransformActive && !currentSession.pendingPaste && !sliceTool && !temporaryMovePreviewActive && !brushSizeAdjustmentPreviewActive &&
-    !inputRef.current.spaceHeld && !inputRef.current.sampling && baseSession.tool === currentSession.tool && session.tool === currentSession.tool &&
-    guideContext !== context && frameHoverTool(currentSession, brushPreviewMode)
   if (!separateHover) renderCanvasToolCursor(cursorPorts)
   publishCanvasTilePreview({
     drag,
@@ -884,9 +885,7 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     previewColorAt,
     fillPreviewPixelRects
   }
-  if (separateHover) frameHoverRef.current = createFrameHoverPreview(pixelPorts, cursorPorts, brushPorts)
-  else renderCanvasBrush(brushPorts)
-  renderCanvasAirbrush({
+  const airbrushPorts = {
     canRenderToolPreview,
     inputRef,
     session,
@@ -905,7 +904,12 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     previewPixelRects,
     drawPreviewPixel,
     previewColorAt
-  })
+  }
+  if (separateHover) frameHoverRef.current = createFrameHoverPreview(pixelPorts, cursorPorts, brushPorts, airbrushPorts, selectionPorts, canvas)
+  else {
+    renderCanvasBrush(brushPorts)
+    renderCanvasAirbrush(airbrushPorts)
+  }
   renderCanvasEditorGuides({
     view,
     toX,

@@ -14,15 +14,23 @@ import { createCanvasPreviewPixels } from './canvas-render-preview-pixels'
 import { CanvasOverlayDamage } from './canvas-overlay-damage'
 import { renderCanvasBrush } from './canvas-render-brush'
 import { renderCanvasToolCursor } from './canvas-render-tool-cursor'
+import { renderCanvasAirbrush } from './canvas-render-airbrush'
+import { renderSelectionCursorPreview } from './canvas-render-selection-preview'
+import { createCanvasSelectionPaths } from './canvas-render-selection-paths'
+import { canvasAdaptiveContrast } from './canvas-adaptive-contrast'
+
+vi.mock('./canvas-adaptive-contrast', () => ({ canvasAdaptiveContrast: vi.fn(() => '#fff') }))
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); useWorkspace.setState({ sessions: [], activeId: null }) })
 
-function prepareHover(session: ReturnType<typeof sessionFromDocument>, input: CanvasInputState) {
+function prepareHover(session: ReturnType<typeof sessionFromDocument>, input: CanvasInputState, main = false) {
   const context = { save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), clearRect: vi.fn(), fillStyle: '',
+    lineWidth: 1, beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(),
     fillRect: vi.fn(function(this: { fillStyle: string }, ..._rect: number[]) { return this.fillStyle }) }
   const ctx = context as unknown as CanvasRenderingContext2D
   const document = session.document, layer = document.layers[0]
-  const pixelPorts = { document, currentSession: session, currentActiveLayer: layer, context: ctx,
+  const backdrop = window.document.createElement('canvas'); backdrop.style.cursor = 'none'
+  const pixelPorts = { document, currentSession: session, currentActiveLayer: layer, context: main ? ctx : {} as CanvasRenderingContext2D,
     compositePointSamplerRef: { current: null }, compositeReplacementSamplerRef: { current: null },
     isolatedLayerMask: null, previewOriginX: 0, previewOriginY: 0, view: session.view, deviceScale: { x: 1, y: 1 },
     repeatCopies: [{ x: 0, y: 0, originX: 0, originY: 0, fromX: 0, fromY: 0, toX: document.width, toY: document.height }],
@@ -34,12 +42,16 @@ function prepareHover(session: ReturnType<typeof sessionFromDocument>, input: Ca
   const brush = { ...base, repeatedDocumentPointsAt: () => null, pointerOverCanvas: () => true, brushPreviewOverlaySupported: () => false,
     brushPatternOrigin: (p: { x: number; y: number }) => p, snapBrushPointToGrid: (p: { x: number; y: number }) => ({ ...p, x: p.x + 3 }),
     brushPreviewStackCacheRef: { current: null }, brushPreviewCompositeCacheRef: { current: null } } as unknown as Parameters<typeof renderCanvasBrush>[0]
-  return { owner: createFrameHoverPreview(pixelPorts, cursor, brush), context, ctx, reference() { renderCanvasToolCursor(cursor); renderCanvasBrush(brush) } }
+  const airbrush = { ...base, repeatedDocumentPointsAt: () => null, activeTheme: { variables: {} }, gridSnapActive: true } as unknown as Parameters<typeof renderCanvasAirbrush>[0]
+  const paths = createCanvasSelectionPaths({ ...base, cursorCanvas: backdrop } as unknown as Parameters<typeof createCanvasSelectionPaths>[0])
+  const selection = { ...base, ...paths, repeatedDocumentPointsAt: () => null, selectionHitAt: (): import('@/core/canvas-input').SelectionHit => 'outside' }
+  return { owner: createFrameHoverPreview(pixelPorts, cursor, brush, airbrush, selection, backdrop), context, ctx, backdrop, selection,
+    reference() { renderCanvasToolCursor(cursor); renderCanvasBrush(brush); renderCanvasAirbrush(airbrush); renderSelectionCursorPreview(selection) } }
 }
 
 it.each([
   ['hand', 'status'], ['zoom', 'status'], ['rotate', 'status'], ['move', 'status'], ['text', 'status'],
-  ['fill', 'overlay'], ['airbrush', 'main'], ['shape', 'overlay'], ['line', 'overlay'], ['selection', 'main'],
+  ['fill', 'overlay'], ['airbrush', 'overlay'], ['shape', 'overlay'], ['line', 'overlay'], ['selection', 'overlay'],
   ['pencil', 'overlay'], ['eraser', 'overlay'], ['smooth', 'overlay'], ['slice', 'main']
 ] as const)('%s hover keeps its visual owner (%s) through 30 positions', (tool, owner) => {
   const session = sessionFromDocument(createDocument('hover', 128, 128, 'rgba'))
@@ -72,18 +84,25 @@ it.each([
   if (owner !== 'main') expect(status.mock.results.map(r => r.value)).toEqual(xs)
 })
 
-it.each(['fill', 'shape', 'line'] as const)('matches %s main-frame pixel rectangles and colors, clearing prior damage', tool => {
+it.each(['fill', 'shape', 'line', 'airbrush', 'selection'] as const)('matches %s main-frame geometry and colors, clearing prior damage', tool => {
   vi.stubGlobal('Path2D', undefined)
   const session = sessionFromDocument(createDocument('preview', 128, 128, 'rgba')), input = new CanvasInputState()
-  Object.assign(session, { tool, fillKind: 'bucket', brushSize: 5, primaryColor: { r: 155, g: 87, b: 3, a: 128 } })
+  Object.assign(session, { tool, fillKind: 'bucket', selectionKind: 'rectangle', airbrushScatterRadius: 4, brushSize: 5, primaryColor: { r: 155, g: 87, b: 3, a: 128 } })
   session.view.zoom = 2
   input.pointer.visible = true
-  const reference = prepareHover(session, input), overlay = prepareHover(session, input), damage = new CanvasOverlayDamage()
+  const reference = prepareHover(session, input, true), overlay = prepareHover(session, input), damage = new CanvasOverlayDamage()
   for (const x of [8, 26]) {
     input.pointer.point = { x, y: 16 }
     damage.clear(overlay.ctx, { width: 256, height: 256 })
     reference.reference()
     overlay.owner.draw(overlay.ctx, damage)
+    if (tool === 'selection' || tool === 'airbrush') {
+      expect(vi.mocked(canvasAdaptiveContrast).mock.lastCall?.[2]).toBe(overlay.backdrop)
+      if (tool === 'airbrush') {
+        expect(overlay.context.lineTo.mock.calls).toEqual(reference.context.lineTo.mock.calls)
+        expect(overlay.context.stroke).toHaveBeenCalled()
+      }
+    }
     expect(overlay.context.fillRect.mock.calls).toEqual(reference.context.fillRect.mock.calls)
     expect(overlay.context.fillRect.mock.results).toEqual(reference.context.fillRect.mock.results)
     expect(overlay.context.fillRect.mock.calls.length).toBeGreaterThan(tool === 'line' ? 1 : 0)
@@ -95,6 +114,19 @@ it.each(['fill', 'shape', 'line'] as const)('matches %s main-frame pixel rectang
   expect(overlay.owner.supports(session, input, session.view, 'full')).toBe(false)
   input.pointer.visible = true; input.drag = { kind: 'draw', start: input.pointer.point, last: input.pointer.point }
   expect(overlay.owner.supports(session, input, session.view, 'full')).toBe(false)
+})
+
+it('defers selection corners to a resize handle and clears the previous marks', () => {
+  const session = sessionFromDocument(createDocument('selection', 128, 128, 'rgba')), input = new CanvasInputState()
+  Object.assign(session, { tool: 'selection', selectionKind: 'rectangle', selection: { x: 4, y: 4, width: 8, height: 8 } })
+  Object.assign(input.pointer, { visible: true, point: { x: 20, y: 20 } })
+  const hover = prepareHover(session, input), damage = new CanvasOverlayDamage()
+  hover.owner.draw(hover.ctx, damage)
+  expect(hover.context.fillRect).toHaveBeenCalled()
+  hover.selection.selectionHitAt = () => 'nw'
+  hover.context.fillRect.mockClear(); damage.clear(hover.ctx, { width: 256, height: 256 }); hover.owner.draw(hover.ctx, damage)
+  expect(hover.context.clearRect).toHaveBeenCalledOnce()
+  expect(hover.context.fillRect).not.toHaveBeenCalled()
 })
 
 it('publishes changed coordinates without a draw or size and does not repeat an identical detail', () => {

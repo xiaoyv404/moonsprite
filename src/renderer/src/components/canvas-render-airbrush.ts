@@ -11,6 +11,8 @@ import { tileRepeatMappedPointForCopies } from '@/core/tilemap'
 import { brushPreviewAllowedDuringDrag } from '@/core/canvas-input'
 import type * as React from 'react'
 import type { DocumentSession } from '@/store/workspace-types'
+import type { createCanvasPreviewPixels } from './canvas-render-preview-pixels'
+type PreviewPixels = ReturnType<typeof createCanvasPreviewPixels>
 export function renderCanvasAirbrush({
   canRenderToolPreview, inputRef,
   session, drag,
@@ -18,7 +20,7 @@ export function renderCanvasAirbrush({
   paintSelectionForDrag, gridSnapActive,
   document, symmetryCenter,
   view, sampleCompositeForPreview,
-  context, activeTheme,
+  context, activeTheme, backdrop, includeOutline,
   previewPointKey, previewPixelRects,
   drawPreviewPixel,
   previewColorAt
@@ -48,27 +50,12 @@ export function renderCanvasAirbrush({
   view: import('@shared/types-view').ViewState
   sampleCompositeForPreview: (x: number, y: number) => RgbaColor
   context: RasterContext2D
+  backdrop?: HTMLCanvasElement
+  includeOutline?: (bounds: { x: number; y: number; width: number; height: number }) => void
   activeTheme: import('@/core/theme').ResolvedTheme
   previewPointKey: (pixelX: number, pixelY: number) => string | null
-  previewPixelRects: (
-    pixelX: number,
-    pixelY: number
-  ) => Array<{
-    x: number
-    y: number
-    width: number
-    height: number
-  }>
-  drawPreviewPixel: (
-    pixelX: number,
-    pixelY: number,
-    color: RgbaColor
-  ) => Array<{
-    x: number
-    y: number
-    width: number
-    height: number
-  }>
+  previewPixelRects: PreviewPixels['previewPixelRects']
+  drawPreviewPixel: PreviewPixels['drawPreviewPixel']
   previewColorAt: (
     pixelX: number,
     pixelY: number,
@@ -108,6 +95,8 @@ export function renderCanvasAirbrush({
         context.beginPath()
         const boxRight = right.x + right.width
         const boxBottom = right.y + right.height
+        const pad = context.lineWidth + 1
+        includeOutline?.({ x: left.x - pad, y: left.y - pad, width: boxRight - left.x + 2 * pad, height: boxBottom - left.y + 2 * pad })
         context.moveTo(left.x, left.y); context.lineTo(boxRight, left.y); context.lineTo(boxRight, boxBottom)
         context.lineTo(left.x, boxBottom); context.lineTo(left.x, left.y)
         context.stroke()
@@ -188,10 +177,12 @@ export function renderCanvasAirbrush({
     }
     if (outlineRight > outlineLeft && outlineBottom > outlineTop) {
       const padding = context.lineWidth + 1
-      context.strokeStyle = canvasAdaptiveContrast(context, {
+      const bounds = {
         x: outlineLeft - padding, y: outlineTop - padding,
         width: outlineRight - outlineLeft + padding * 2, height: outlineBottom - outlineTop + padding * 2
-      })
+      }
+      includeOutline?.(bounds)
+      context.strokeStyle = canvasAdaptiveContrast(context, bounds, backdrop)
       context.stroke()
     }
     context.restore()

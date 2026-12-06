@@ -215,6 +215,23 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 **实施判断：** 单次同步复制已能耗尽一个 60 Hz 帧预算，优先审计画笔、动画 Cel、蒙版和历史回放对共享像素的写入及别名，再实施安全的分片上传。尚需真实连续笔画验证输入退化幅度；不可仅把现有可变缓冲区延迟到后续帧复制，否则恢复文件可能混合多个修订的内容。
 
+### 8.1 生产写入与别名审计（第一批）
+
+以下按**最终写到哪份存储**分类。`markLayerContentChanged` 经 `detachRuntimeRaster` 展开/解绑稀疏元数据、增加内容版本，但返回的仍是原像素视图；它并不复制或撤销此前发出的 TypedArray。只修改这个函数不能实现 COW。
+
+| 生产路径（`src/renderer/src/`） | 已核实的写入或别名 | 迁移要求与验收用例 |
+|---|---|---|
+| `core/tools-brush.ts` 实心印章、`core/tools-fill.ts` 游程、`core/tools-selection-transform-translation.ts` 平移 | RGBA 用带 `byteOffset` 的 `Uint32Array` 指向原 buffer；indexed 直接下标/`fill`。印章在首次变更标记**之前**取得 `packedPixels`，换存储后继续用旧视图会写错版本。 | 在写事务内申请局部 span，同行跨瓦片需拆段；不把 span 存入跨事件的笔画对象。验收 RGBA/Indexed、无变化、跨瓦片、未对齐视图与撤销。 |
+| `core/animation.ts` 的 `surfaceFromLayer`、`assignRasterStorage`、`normalizeAnimationCelLinks` | 活动图层与 Cel 可以共用 TypedArray 或稀疏存储；链接 Cel 还可直接共用 surface 对象。`runtime-raster.ts` 的 `shareRasterSurface` 只复制包装。 | 由链接源发布新内容，活动投影与链接成员看到同一编辑；独立复制及已发布快照保留旧内容。切帧时不能以 buffer 相等代替链接关系。 |
+| `core/document-model.ts` 的 `writeLayerColor`、`writeLayerPacked`、`writeLayerPackedRun`；`core/animation.ts` 的蒙版复制与链接解析 | 蒙版走 RGBA 存储但有专用颜色归一化。动画有 cel/group 两种蒙版槽位；深复制、链接源、保存用包装有不同所有权。 | 写入按槽位解析 owner 与规范化语义；测试链接/取消链接、非活动帧及蒙版灰度。仅查询版本时用 `rasterStorageIdentity(mask)`，不读 lazy `mask.pixels`。 |
+| `core/history.ts` 的 `commitPixelEdit`、`applyRegionPatch` | undo/redo 重新定位帧与存储原点；点回放可直接写四个通道，行走 `writeLayerPackedRun`，矩形按行 `targetPixels.set`。创建 patch 时写新分配的数组则是私有写入。 | 三类回放都经同一写事务；保留相交游程的反向撤销顺序、裁剪与原点映射。不能只迁移交互工具。 |
+| `core/local-history-delta.ts` 的 `hydrateLocalHistoryDelta`；`store/workspace-history.ts` 的调整快照 | 前者经持久化路径找到 view，按 `byteOffset` 写原 buffer 后统一失效；后者可重新绑定 `layer.pixels`/`cel.surface.pixels`，或在原层按行 `.set`。 | 必须同时覆盖字节补丁与整存储替换。读取旧日志时仍能解析链接源、执行重叠 patch；缓存与投影在提交时一起更新。 |
+| `core/runtime-raster.ts` 的 `visitSurfaceRasterRows`；`core/project-save-transfer.ts` | 行访问回调拿到实际稠密像素或 `runtime.data`，类型并不阻止留存/写入。保存包装也持有活别名，直至 `projectDocumentTransferables` 复制底层 buffer；其他未显式复制的文档字段依赖 `postMessage` 结构化克隆。 | 审查借出视图的消费者。不可在旧包装准备与复制/发送之间插入 `await`，也不可用 `subarray()` 充当快照。 |
+
+本批附带修正：版本收集与基线登记曾读取稀疏动画蒙版的 `pixels` getter，在 UI 端提前展开；已改为读取存储身份。Worker 仍按既有归档格式输出蒙版。新测试分别覆盖 cel/group：完整存档像素、连续保存源蒙版保持稀疏、未改动文件复用，以及编辑后的增量存档重建和读回。
+
+下一批先把点写与同行游程收敛到同步且不返回裸视图的写入口，再接入画笔快路径。Tileset/Tilemap、调色板重映射、Lua/扩展回写和行访问回调的所有消费者仍需逐项跟踪；此表不是全仓不存在逃逸写入的证明。
+
 建议模块：`core/raster-storage/`（types、tile、directory、storage、mutation、read-region、adapters）、`core/document-snapshot/`（capture、lifecycle）、`core/project-worker-sync/`（protocol、upload-scheduler、cache-index）。保留 `runtime-raster.ts` 读取兼容层及既有 Worker client；Core 不依赖 React、Store 或 platform，Store 协调文档事务，平台层负责 IPC。诊断采用现有 core/platform 分层，测试和基准放邻近模块，不新建重复体系。
 
 ## 9. 测试与性能验收

@@ -98,8 +98,8 @@ const captureProjectResourceRevisions = (document: SpriteDocument): Array<[strin
   for (const cel of timeline.cels) {
     if (cel.surface) revisions.push([`cel:${cel.id}`, projectRasterVersion(rasterStorageIdentity(cel.surface))])
   }
-  for (const entry of timeline.layerMasks ?? []) revisions.push([`layer-mask:${entry.layerId}:${entry.frameId}`, projectRasterVersion(entry.mask.pixels)])
-  for (const entry of timeline.groupMasks ?? []) revisions.push([`group-mask:${entry.groupId}:${entry.frameId}`, projectRasterVersion(entry.mask.pixels)])
+  for (const entry of timeline.layerMasks ?? []) revisions.push([`layer-mask:${entry.layerId}:${entry.frameId}`, projectRasterVersion(rasterStorageIdentity(entry.mask))])
+  for (const entry of timeline.groupMasks ?? []) revisions.push([`group-mask:${entry.groupId}:${entry.frameId}`, projectRasterVersion(rasterStorageIdentity(entry.mask))])
   for (const snapshot of document.timelapse?.snapshots ?? []) revisions.push([`timelapse:${snapshot.id}`, null])
   return revisions
 }
@@ -265,9 +265,9 @@ const projectResourcesFromManifest = (document: SpriteDocument, manifest: Projec
     }
   }
   const layerMaskMetadata = new Map((manifest.document.animation.layerMasks ?? []).map((entry) => [`${entry.layerId}\u0000${entry.frameId}`, entry]))
-  for (const entry of timeline.layerMasks ?? []) add(`layer-mask:${entry.layerId}:${entry.frameId}`, layerMaskMetadata.get(`${entry.layerId}\u0000${entry.frameId}`)?.mask.dataFile, projectRasterVersion(entry.mask.pixels))
+  for (const entry of timeline.layerMasks ?? []) add(`layer-mask:${entry.layerId}:${entry.frameId}`, layerMaskMetadata.get(`${entry.layerId}\u0000${entry.frameId}`)?.mask.dataFile, projectRasterVersion(rasterStorageIdentity(entry.mask)))
   const groupMaskMetadata = new Map((manifest.document.animation.groupMasks ?? []).map((entry) => [`${entry.groupId}\u0000${entry.frameId}`, entry]))
-  for (const entry of timeline.groupMasks ?? []) add(`group-mask:${entry.groupId}:${entry.frameId}`, groupMaskMetadata.get(`${entry.groupId}\u0000${entry.frameId}`)?.mask.dataFile, projectRasterVersion(entry.mask.pixels))
+  for (const entry of timeline.groupMasks ?? []) add(`group-mask:${entry.groupId}:${entry.frameId}`, groupMaskMetadata.get(`${entry.groupId}\u0000${entry.frameId}`)?.mask.dataFile, projectRasterVersion(rasterStorageIdentity(entry.mask)))
   const snapshotMetadata = new Map((manifest.document.timelapse?.snapshots ?? []).map((snapshot) => [snapshot.id, snapshot]))
   for (const snapshot of document.timelapse?.snapshots ?? []) add(`timelapse:${snapshot.id}`, snapshotMetadata.get(snapshot.id)?.dataFile, null)
   return Array.from(candidates.values())

@@ -206,6 +206,37 @@ describe('project save worker transport', () => {
     expect(transferables).toContain(sentMask.runtimeRaster!.data.buffer)
   })
 
+  it.each(['cel', 'group'] as const)('keeps a sparse %s mask lazy through save and baseline registration, then saves its edit', async owner => {
+    const document = sparseDocument('rgba'), layer = document.layers[0], timeline = document.animation!
+    const groupId = 'masked-group', frameId = timeline.activeFrameId
+    document.groups = [{ id: groupId, name: 'Group', visible: true, locked: false, opacity: 1, blendMode: 'normal', parentGroupId: null }]
+    layer.groupId = groupId
+    const mask = createLayerMask(owner === 'cel' ? layer.id : groupId, 128, 128, owner)
+    const data = new Uint8Array(64 * 64 * 4)
+    data.set([31, 31, 31, 255])
+    installRuntimeRaster(mask, { kind: 'sparse-tiles-v1', format: 'rgba', width: 128, height: 128, tileSize: 64, data, tileOffsets: new Int32Array([1, 0, 0, 0]) })
+    if (owner === 'cel') timeline.layerMasks = [{ layerId: layer.id, frameId, mask }]
+    else timeline.groupMasks = [{ groupId, frameId, mask }]
+    const archive = await encodeProjectAsync(document, { includePreview: false })
+    const original = unzipSync(archive), path = `masks/${mask.id}.rgba`
+    expect(original[path].slice(0, 4)).toEqual(data.slice(0, 4))
+    expect(surfacePixelsMaterialized(mask)).toBe(false)
+    expect(registerProjectSaveBaseline(document, 'baseline.moonsprite', archive)).toBe(true)
+    expect(surfacePixelsMaterialized(mask)).toBe(false)
+    const unchanged = await encodeProjectSaveAsync(document, { includePreview: false })
+    expect(unchanged.reusableEntries.some(entry => entry.path === path)).toBe(true)
+    expect(surfacePixelsMaterialized(mask)).toBe(false)
+    markLayerContentChanged(mask)
+    mask.pixels.set([95, 95, 95, 255])
+    const edited = await encodeProjectSaveAsync(document, { includePreview: false })
+    const files = unzipSync(edited.data)
+    for (const entry of edited.reusableEntries) files[entry.path] = original[entry.path]
+    delete files['.moonsprite-save-plan.json']
+    const restored = decodeProject(zipSync(files)).animation!
+    const restoredMask = (owner === 'cel' ? restored.layerMasks : restored.groupMasks)![0].mask
+    expect(Array.from(restoredMask.pixels.slice(0, 4))).toEqual([95, 95, 95, 255])
+  })
+
   it('preserves edits to materialized shared pixels instead of restoring stale tiles', async () => {
     const document = sparseDocument('rgba')
     document.layers[0].pixels[0] = 99

@@ -234,6 +234,10 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 ### 8.2 已验证的迁移单元
 
+**恢复队列的文档级捕获（试验开关）：** `RecoveryService.saveTarget` 在录像持久化完成后、下一次让出执行权之前，同步读取当前会话修订、文档元数据、存储原点和瓦片版本。`captureRecoveryDocument` 为每个逻辑内容创建独立的快照 owner；链接成员共用该 owner，继续编辑和编码时展开快照都不会改写另一侧的内容。捕获时不会读瓦片的裸像素；仍可变的蒙版、旧栅格和其他资源在去除瓦片访问器的元数据图上结构化克隆。只在队列执行中创建快照；无瓦片版本或关闭开关时沿用原保存路径。诊断阶段 `snapshot-captured` 记录同步耗时和捕获的修订。
+
+**归档读回证据：** `recovery-service.test.ts` 在捕获后暂停编码，使用生产画笔修改链接帧，切到普通副本帧再次绘画并改名、改调色板。两种格式各读回两份 `.moonsprite`，对三帧及活动投影进行 132×69 全图逐像素对照；第一份与捕获时一致，第二份记录后续编辑，相同修订不再写第三份。`project-save-worker-transfer.test.ts` 另经消息传输和生产 Worker 处理器验证混合文档中捕获的稠密蒙版、图层原点和实时瓦片不受编码影响。D3：`VITE_MOONSPRITE_TILED_RASTER=1 pnpm check:dev -- --risk=high src/renderer/src/core/{recovery-document-snapshot.ts,task-yield.ts,timelapse-task-yield.ts,project-save-worker-transfer.test.ts} src/renderer/src/store/{recovery-service.ts,workspace-commands-recovery.ts,recovery-service.test.ts,memory-lifecycle.test.tsx}`，模块边界、Web 类型检查、3 文件 45 项通过。此阶段编码传输仍可展开快照并复制整块缓冲区，尚无上传或桌面性能收益结论。
+
 - Phase 1：`core/raster-packed-edit.ts` 对旧后端提供局部索引读、规范化后的点写和同行填充；首次写入时才标记变更并重新绑定存储，回调返回或抛错后不可再使用写入口。首批接入实心画笔与 `floodFillSolidRuns`。
 - 填充与平移：`tools-fill.ts` 在必要的图层扩展后开启写作用域。通用填充的 Map/紧凑点记录器、实心游程、选区清除/填色及颜色替换均经该入口写入。选区平移的预览、还原、提交和不透明剪贴板助手也不再保留可写像素视图。`fill-translation-replay.test.ts` 在 136×70 的 RGBA 和 Indexed 图层上跨越 x=64、128 与 y=64，逐像素核对连通填充、断开的同色像素、重叠移动的预览/还原、提交及 undo/redo。移动的期望值从独立的移动前副本构造。D3 命令 `pnpm check:dev -- --risk=high src/renderer/src/core/{history.ts,fill-pixel-recorder.ts,tools-fill.ts,tools-selection-transform-translation.ts,tools-selection-transform-opaque-clipboard.ts,fill-translation-replay.test.ts,fill-history-regression.test.ts,fill-compact-history.test.ts,selection-transform-commit.test.ts,tools.test.ts}`：模块边界与 Web 类型检查通过，5 文件 166 项通过。此处验证的是生产工具经旧后端写入口跨边界的像素语义，非生产 Tile COW 性能数据。
 - `history.ts` 的 `commitPixelEdit` 现在在每次 undo/redo 时解析目标帧，在一个同步写作用域内依次调用 `fillRow`、`copyRow`、`write`；取消未提交的编辑也通过该入口回放。按当前存储原点求交集，包括起点已被裁掉、尾部仍可见的游程；undo 逆序应用重叠游程。矩形补丁按原生格式批量复制，不做颜色再量化。`history-raster-replay.test.ts` 验证偏移后重叠游程、点与矩形混合回放和两种颜色格式。D3 类型检查及 6 文件 29 项定向测试通过。持久化日志的 `hydrateLocalHistoryDelta` 是另一条待迁移路径。

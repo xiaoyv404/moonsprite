@@ -3,6 +3,11 @@ import { unzipSync } from 'fflate'
 import type { MoonSpriteApi } from '@shared/types-platform'
 import type { RecoveryRecord } from '@shared/types-files'
 import { createDocument } from '@/core/document'
+import { activateAnimationFrame, duplicateAnimationFrame, linkAnimationFrameCels, resolveAnimationCel } from '@/core/animation'
+import { beginPixelEdit } from '@/core/history'
+import { paintBrush } from '@/core/tools-brush'
+import { readSurfacePackedRegion } from '@/core/runtime-raster'
+import { publishedRaster } from '@/core/raster-storage/surface'
 import { decodeProject, encodeProject } from '@/core/project-format'
 import { RecoveryService } from './recovery-service'
 import { configureRuntimeDiagnostics, setRuntimeDiagnosticCollection, type RuntimeDiagnosticEvent } from '@/core/runtime-diagnostics'
@@ -16,6 +21,55 @@ const api = (changes: Partial<MoonSpriteApi> = {}): MoonSpriteApi => ({
 } as MoonSpriteApi)
 
 describe('recovery service', () => {
+  it.each(['rgba', 'indexed'] as const)('captures one %s revision across drawing, frame switches and subsequent recovery', async format => {
+    vi.stubEnv('VITE_MOONSPRITE_TILED_RASTER', '1')
+    let resume!: () => void, captured!: () => void
+    const boundary = new Promise<void>(resolve => { captured = resolve })
+    vi.stubGlobal('scheduler', { yield: vi.fn().mockImplementationOnce(() => {
+      captured(); return new Promise<void>(resolve => { resume = resolve })
+    }).mockResolvedValue(undefined) })
+    try {
+      const w = 132, h = 69, document = createDocument('at capture', w, h, format), layer = document.layers[0]
+      const timeline = document.animation!, root = timeline.activeFrameId
+      const stamp = (x: number, y: number, id: number) => paintBrush(document, layer, beginPixelEdit(layer.id), x, y, 5, document.palette.find(e => e.id === id)!.color, 'square')
+      stamp(128, 65, 1)
+      const independent = duplicateAnimationFrame(document); stamp(3, 3, 2)
+      const linked = duplicateAnimationFrame(document)
+      expect(linkAnimationFrameCels(document, root, linked, [layer.id])).toBe(true)
+      const frameWords = (doc: typeof document, frame: string) => {
+        const t = doc.animation!, cel = t.cels.find(c => c.layerId === layer.id && c.frameId === frame)!
+        return readSurfacePackedRegion(resolveAnimationCel(t, cel)!.surface!, 0, 0, w, h)
+      }
+      const frames = [root, independent, linked], expected = frames.map(f => frameWords(document, f))
+      const service = new RecoveryService(), write = vi.fn<MoonSpriteApi['writeRecovery']>().mockResolvedValue(undefined), bridge = api({ writeRecovery: write })
+      let revision = 11
+      const target = { id: document.id, document, revision: 10, currentRevisions: () => ({ revision }) }
+      const saving = service.autosave(bridge, [target])
+      await boundary
+      const prior = publishedRaster(layer)
+      expect(prior).toBeTruthy(); expect(write).not.toHaveBeenCalled()
+      stamp(64, 64, 2)
+      expect(publishedRaster(layer)).not.toBe(prior)
+      activateAnimationFrame(document, independent); stamp(7, 7, 1)
+      document.name = 'after capture'; document.palette[1].name = 'later palette'; revision++
+      const later = frames.map(f => frameWords(document, f))
+      for (let i = 0; i < frames.length; i++) expect(later[i]).not.toEqual(expected[i])
+      resume(); await saving
+      await service.autosave(bridge, [target]); await service.autosave(bridge, [target])
+      expect(write).toHaveBeenCalledTimes(2)
+      for (const [i, [,, bytes]] of write.mock.calls.entries()) {
+        const restored = decodeProject(bytes)
+        expect(restored.name).toBe(i ? 'after capture' : 'at capture')
+        expect(write.mock.calls[i][1]).toBe(restored.name)
+        expect(restored.palette[1].name === 'later palette').toBe(Boolean(i))
+        expect(restored.animation!.activeFrameId).toBe(i ? independent : linked)
+        expect(restored.animation!.cels.find(c => c.frameId === linked)!.linkedCelId).toBe(restored.animation!.cels.find(c => c.frameId === root)!.id)
+        for (const [j, frame] of frames.entries()) expect(frameWords(restored, frame)).toEqual((i ? later : expected)[j])
+        expect(readSurfacePackedRegion(restored.layers[0], 0, 0, w, h)).toEqual(i ? later[1] : expected[2])
+      }
+    } finally { resume?.(); vi.unstubAllGlobals(); vi.unstubAllEnvs() }
+  })
+
   it('measures merged queue work once and propagates the executed save ID to the writer', async () => {
     const events: RuntimeDiagnosticEvent[] = []
     configureRuntimeDiagnostics(batch => { events.push(...batch) })

@@ -6,6 +6,8 @@ import { createDocument, createLayerMask, markLayerContentChanged, setLayerStora
 import { decodeProject, encodeProject, encodeProjectAsync, encodeProjectSaveAsync, registerProjectSaveBaseline } from './project-format'
 import type { ProjectEncodeWorkerPayload, ProjectEncodeWorkerResponse } from './project-format-manifest-types'
 import { projectDocumentForWorkerTransfer, projectDocumentTransferables } from './project-save-transfer'
+import { captureRecoveryDocument } from './recovery-document-snapshot'
+import { publishedRaster } from './raster-storage/surface'
 import { assignRasterStorage, installRuntimeRaster, readSurfacePackedLocal, surfacePixelsMaterialized } from './runtime-raster'
 import { encodePng } from './png-encode'
 import { configureRuntimeDiagnostics, setRuntimeDiagnosticCollection, type RuntimeDiagnosticEvent } from './runtime-diagnostics'
@@ -115,6 +117,24 @@ describe('project save worker transport', () => {
     } finally { vi.stubGlobal('postMessage', original) }
     const restored = decodeProject(await encodeProjectAsync(sparseDocument('rgba'), { includePreview: false }))
     expect(readSurfacePackedLocal(restored.layers[0], 0, 0)).toBe(0xff21160b)
+  })
+
+  it('encodes captured mixed storage without demoting live tiles or reading newer mask bytes', async () => {
+    vi.stubEnv('VITE_MOONSPRITE_TILED_RASTER', '1')
+    try {
+      const doc = createDocument('mixed recovery', 65, 65, 'rgba'), layer = doc.layers[0], t = doc.animation!
+      const mask = createLayerMask(layer.id, 65, 65)
+      mask.pixels.set([31, 31, 31, 255], (65 * 65 - 1) * 4)
+      t.layerMasks = [{ layerId: layer.id, frameId: t.activeFrameId, mask }]
+      setLayerStorageOrigin(layer, { x: -3, y: 4 })
+      const version = publishedRaster(layer), snapshot = captureRecoveryDocument(doc)!
+      expect(version).toBeTruthy(); expect(publishedRaster(snapshot.layers[0])).toBe(version)
+      mask.pixels.fill(0); setLayerStorageOrigin(layer, { x: 0, y: 0 })
+      const loaded = decodeProject(await encodeProjectAsync(snapshot, { includePreview: false }))
+      expect(instance.received?.payload.layerStorageOrigins).toContainEqual([layer.id, { x: -3, y: 4 }])
+      expect(readSurfacePackedLocal(loaded.animation!.layerMasks![0].mask, 64, 64)).toBe(0xff1f1f1f)
+      expect(publishedRaster(layer)).toBe(version)
+    } finally { vi.unstubAllEnvs() }
   })
 
   it.each(['null response', 'messageerror'])('rejects pending saves on %s and replaces the worker', async failure => {

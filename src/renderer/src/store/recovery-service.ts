@@ -2,6 +2,8 @@ import type { MoonSpriteApi } from '@shared/types-platform'
 import type { RecoveryRecord } from '@shared/types-files'
 import type { SpriteDocument } from '@shared/types-document'
 import { clearProjectSaveBaseline, encodeProjectAsync } from '@/core/project-format'
+import { captureRecoveryDocument } from '@/core/recovery-document-snapshot'
+import { yieldBrowserTask } from '@/core/task-yield'
 import { decodeDocumentFileAsync } from '@/core/document-files'
 import { translateCurrent as tr } from '@/core/localization'
 import { beginRuntimeDiagnosticOperation, recordRuntimeDiagnostic, runtimeDiagnosticsActive } from '@/core/runtime-diagnostics'
@@ -15,6 +17,8 @@ export interface RecoveryAutosaveTarget {
    * recovery write. */
   revision?: number
   contentRevision?: number
+  /** Read at execution/capture, since the queue and recording writes may have waited. */
+  currentRevisions?: () => { revision?: number; contentRevision?: number }
 }
 
 export class RecoveryService {
@@ -86,7 +90,8 @@ export class RecoveryService {
     const diagnostic = runtimeDiagnosticsActive()
       ? beginRuntimeDiagnosticOperation('recovery.autosave', { documents: 1 }, 5_000)
       : null
-    const { id, document, revision, contentRevision } = target
+    const { id, document } = target
+    let { revision, contentRevision } = target.currentRevisions?.() ?? target
     if (diagnostic && queuedAt !== null) diagnostic.mark('queue', { timing: 'wait', durationMs: performance.now() - queuedAt, queueDepth: this.pendingAutosaves.size })
     const previous = this.savedRevisions.get(id)
     const canDeduplicate = revision !== undefined || contentRevision !== undefined
@@ -97,13 +102,21 @@ export class RecoveryService {
     try {
       diagnostic?.mark('recording-persist-start')
       await prepareLocalTimelapseSave(document, api)
-      diagnostic?.mark('encode-start', { width: document.width, height: document.height, layers: document.layers.length })
-      const data = await encodeProjectAsync(document, { includePreview: false, compressionLevel: 1, diagnosticSaveId: diagnostic?.id })
+      ;({ revision, contentRevision } = target.currentRevisions?.() ?? target)
+      const start = diagnostic ? performance.now() : 0
+      const snapshot = import.meta.env.VITE_MOONSPRITE_TILED_RASTER === '1' ? captureRecoveryDocument(document) : null
+      const input = snapshot ?? document, name = input.name
+      if (snapshot) {
+        diagnostic?.mark('snapshot-captured', { domain: 'renderer', timing: 'sync', durationMs: performance.now() - start, revision: revision ?? null, contentRevision: contentRevision ?? null })
+        await yieldBrowserTask()
+      }
+      diagnostic?.mark('encode-start', { width: input.width, height: input.height, layers: input.layers.length })
+      const data = await encodeProjectAsync(input, { includePreview: false, compressionLevel: 1, diagnosticSaveId: diagnostic?.id })
       diagnostic?.mark('write-start', { archiveBytes: data.byteLength })
-      if (diagnostic) await api.writeRecovery(id, document.name, data, diagnostic.id)
-      else await api.writeRecovery(id, document.name, data)
+      if (diagnostic) await api.writeRecovery(id, name, data, diagnostic.id)
+      else await api.writeRecovery(id, name, data)
       // A failed encode/write must remain eligible for the next recovery cycle.
-      if (canDeduplicate) this.savedRevisions.set(id, { revision, contentRevision })
+      if (revision !== undefined || contentRevision !== undefined) this.savedRevisions.set(id, { revision, contentRevision })
       diagnostic?.finish('ok')
     } catch (error) {
       diagnostic?.finish('error', { message: String(error) })

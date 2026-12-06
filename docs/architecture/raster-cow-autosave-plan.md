@@ -320,6 +320,12 @@ WebContent 下降 177.3 MiB，大于已计数的 64 MiB LRU；两个窗口之间
 
 采集前后均为会话/文档各 1/6、图层/最终版本各 20/120、快照 0/72；之后 6 份磁盘恢复档各 20,971,520 像素仍全部通过。复算：`D="$E/dense-heap-WuirVT"; P="$D/evidence-fee4P5"; python3 "$D/paths.py" "$P/webcontent.heap.json"`；快照 SHA-256 `5b1638abb1bdfc62c290d1177608b7f56f1269f06a57e9ef91cd0a2542966c9b`，节点/边明细在 `$P/paths.json`。桌面复验需先用 `/usr/bin/clang -fobjc-arc -fblocks -c "$D/inspector.m" -o "$D/inspector.o"` 编译隔离宿主探针，以前述 rasterbench `TAURI_CONFIG` 运行 `cargo rustc --locked --manifest-path src-tauri/Cargo.toml --bin moonsprite -- -C "link-arg=$D/inspector.o"` 后运行 `VITE_MOONSPRITE_TILED_RASTER=1 node "$D/run.mjs"`；结束后恢复普通 debug binary。下一步缩小回调捕获范围，再用相同标记及堆图检查是否还有其他强引用链。
 
+**关闭文档强引用修复与堆图复验（2026-12-06）：** `returnFloatingDocumentToTabs` 执行时本来就读取当前 store；真正被闭包带走的是同一 Hook 词法环境中供布局 effect 使用的旧 `workspace`。面板协调现在只订阅活动 ID 和有序文档 ID 列表。快捷键设置入口由对话框 Hook 提供稳定回调，首页诊断错误在回调执行时取当前 store。浮窗返回、重排及分栏仍按当前会话执行。
+
+沿用上次的隔离宿主、同一满瓦片工程、关闭标记和 `paths.py`：6 次打开/关闭、72 次实际恢复写入，编码 Worker 保持运行。末次关闭 **120.023 秒**时，采堆前已无可解引用的被测对象：会话 **0/6**、文档 **0/6**、图层及最终版本各 **0/120**、恢复快照 **0/72**；采堆后结果相同。WebContent 堆图（191,385 个节点，522,500 条边）不含任何 `benchClosedSession*` / `benchClosedDocument*` 对象标记边。阳性对照仍找到根 `0 → Window 51104 → benchPositiveRoot 101189`。相比修复前两类关闭标记各剩 1 个，本次没有从 GC 根到标记会话或文档的路径。第 118–120 秒 WebContent / 同步合计物理占用为 237.0 / 292.8 MiB；一次运行的占用不作为长期稳定性证明。随后独立读回的 6 份周期末归档每份均匹配 20,971,520 个像素。
+
+原始证据：上文同一 `D`，`P="$D/evidence-T6DoOz"`，`kept.json` / `after-heap.json` / `paths.json` / `verified.json`；`python3 "$D/paths.py" "$P/webcontent.heap.json"`，快照 SHA-256 `440b37fdc0c10d5344159eab5aa3a510b3b547584bb98ee50966a1dc5f753430`。D3 定向复验 `VITE_MOONSPRITE_TILED_RASTER=1 pnpm check:dev -- --risk=high src/renderer/src/{App.tsx,components/app/{useAppDocumentPanes.ts,useAppDocumentPanes.test.tsx,useAppSettingsDialogs.tsx}}`：模块边界、Web 类型检查和 6 项面板交互测试通过。真实连续笔画与保存重叠时的等待/处理耗时仍待独立采样。
+
 ### 8.1 生产写入与别名审计（第一批）
 
 以下按**最终写到哪份存储**分类。`markLayerContentChanged` 经 `detachRuntimeRaster` 展开/解绑稀疏元数据、增加内容版本，但返回的仍是原像素视图；它并不复制或撤销此前发出的 TypedArray。只修改这个函数不能实现 COW。

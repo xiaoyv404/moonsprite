@@ -41,8 +41,9 @@ const createFloatingDocumentPosition = (documentId: string, anchor: { x: number;
 }
 
 export function useAppDocumentPanes({ setHomeOpen }: { setHomeOpen: (open: boolean) => void }) {
-  useWorkspace(useShallow(state => [state.activeId, ...state.sessions.map(session => session.document.id)]))
-  const workspace = useWorkspace.getState()
+  // Pane reconciliation needs identities, never the render's session objects.
+  const openDocumentIds = useWorkspace(useShallow(state => state.sessions.map(session => session.document.id)))
+  const activeId = useWorkspace(state => state.activeId)
   const [storedDocumentPaneLayout, setDocumentPaneLayout] = useState<DocumentPaneNode | null>(null)
 
   const [paneOnlyDocumentIds, setPaneOnlyDocumentIds] = useState<string[]>([])
@@ -62,7 +63,7 @@ export function useAppDocumentPanes({ setHomeOpen }: { setHomeOpen: (open: boole
   // Reconcile before committing children, so switching tabs never renders a
   // temporary unsplit workspace or unmounts the other panels' canvases.
   const documentPaneLayout = workspaceDocumentId && !hiddenDocumentIds.includes(workspaceDocumentId)
-    && workspace.sessions.some(session => session.document.id === workspaceDocumentId)
+    && openDocumentIds.includes(workspaceDocumentId)
     ? selectDocumentPaneMainView(storedDocumentPaneLayout, workspaceDocumentId, paneOnlyDocumentIds)
     : storedDocumentPaneLayout
   if (documentPaneLayout !== storedDocumentPaneLayout) setDocumentPaneLayout(documentPaneLayout)
@@ -73,7 +74,6 @@ export function useAppDocumentPanes({ setHomeOpen }: { setHomeOpen: (open: boole
   }, [documentPaneLayout, workspaceDocumentId])
 
   useEffect(() => {
-    const openDocumentIds = workspace.sessions.map((item) => item.document.id)
     const openIds = new Set(openDocumentIds)
     const previousIds = previousDocumentIdsRef.current
     previousDocumentIdsRef.current = openIds
@@ -107,38 +107,38 @@ export function useAppDocumentPanes({ setHomeOpen }: { setHomeOpen: (open: boole
         if (useWorkspace.getState().activeId !== replacementId) useWorkspace.getState().setActive(replacementId)
       }
     }
-  }, [documentPaneLayout, floatingDocumentIds, paneOnlyDocumentIds, workspace.sessions])
+  }, [documentPaneLayout, floatingDocumentIds, paneOnlyDocumentIds, openDocumentIds])
 
   useEffect(() => {
-    const openIds = new Set(workspace.sessions.map((item) => item.document.id))
+    const openIds = new Set(openDocumentIds)
     setPaneOnlyDocumentIds((current) =>
       documentPaneLayout?.kind === 'split'
         ? current.filter((documentId) => openIds.has(documentId) && documentPaneContains(documentPaneLayout, documentId))
         : []
     )
-  }, [documentPaneLayout, workspace.sessions])
+  }, [documentPaneLayout, openDocumentIds])
 
   useEffect(() => {
-    const openIds = new Set(workspace.sessions.map((item) => item.document.id))
+    const openIds = new Set(openDocumentIds)
     setFloatingDocuments((current) => {
       const next = current.filter((item) => openIds.has(item.documentId))
       return next.length === current.length ? current : next
     })
-  }, [workspace.sessions])
+  }, [openDocumentIds])
 
   useEffect(() => {
     const unavailable = new Set([...paneOnlyDocumentIds, ...floatingDocumentIds])
-    const openIds = new Set(workspace.sessions.map((item) => item.document.id))
-    const availableIds = workspace.sessions.map((item) => item.document.id).filter((id) => !unavailable.has(id))
+    const openIds = new Set(openDocumentIds)
+    const availableIds = openDocumentIds.filter((id) => !unavailable.has(id))
     setWorkspaceDocumentId((current) => {
       const preferred = preferredWorkspaceDocumentIdRef.current
       preferredWorkspaceDocumentIdRef.current = null
       if (preferred && openIds.has(preferred) && !unavailable.has(preferred)) return preferred
-      if (workspace.activeId && openIds.has(workspace.activeId) && !unavailable.has(workspace.activeId)) return workspace.activeId
+      if (activeId && openIds.has(activeId) && !unavailable.has(activeId)) return activeId
       if (current && openIds.has(current) && !unavailable.has(current)) return current
       return availableIds.at(-1) ?? null
     })
-  }, [floatingDocumentIds, paneOnlyDocumentIds, workspace.activeId, workspace.sessions])
+  }, [floatingDocumentIds, paneOnlyDocumentIds, activeId, openDocumentIds])
 
   const activateDocumentTab = useCallback((documentId: string): void => {
     startTransition(() => {

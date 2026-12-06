@@ -248,6 +248,7 @@ export default function App() {
     setPreferencesOpen,
     shortcutOpen,
     setShortcutOpen,
+    openShortcuts,
     extensionSettingsOpen,
     openExtensionSettings,
     closeExtensionSettings,
@@ -381,7 +382,7 @@ export default function App() {
       replaceColor: () => {
         if (session) setColorReplacementOpen(true)
       },
-      openShortcutSettings: () => setShortcutOpen(true),
+      openShortcutSettings: openShortcuts,
       openPreferences: () => openPreferences(),
       canvasResize: () => {
         if (session) setCanvasResizeOpen(true)
@@ -510,7 +511,7 @@ export default function App() {
           setAdjustmentOpen(true)
         }}
         onOpenLcdScreenFilter={(filter = 'lcd') => setLcdScreenOpen(filter)}
-        onOpenShortcuts={() => setShortcutOpen(true)}
+        onOpenShortcuts={openShortcuts}
         onOpenPreferences={() => openPreferences()}
         onOpenExtensionSettings={openExtensionSettings}
         onOpenCanvasResize={() => setCanvasResizeOpen(true)}
@@ -696,7 +697,7 @@ export default function App() {
             onOpenProject={openGalleryProject}
             onOpenImage={openHomeImage}
             onOpenSample={() => void openTrialExample()}
-            shortcutFor={shortcutFor} onOpenShortcuts={() => setShortcutOpen(true)} onOpenDiagnostics={() => { void openRuntimeDiagnosticLogs().catch(error => workspace.setMessage(error instanceof Error ? error.message : String(error))) }}
+            shortcutFor={shortcutFor} onOpenShortcuts={openShortcuts} onOpenDiagnostics={() => { void openRuntimeDiagnosticLogs().catch(error => useWorkspace.getState().setMessage(error instanceof Error ? error.message : String(error))) }}
             onRestoreRecovery={restoreRecoveryAndShowDocument}
             onOpenLatestRelease={openLatestRelease}
           />

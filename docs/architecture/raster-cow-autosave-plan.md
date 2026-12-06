@@ -286,6 +286,21 @@ D3 模块边界、项目类型检查、3 个文件共 25 项定向测试和 macO
 
 复算：`D="$E/dense-life-nosave-Nr1KOc"; python3 "$D/report.py" "$D/evidence-1v7Rp8"`；保存组用 `$E/dense-life-fixed-save-ZwibOd/evidence-khhcvV` 及其上一级的 `report.py`。复跑各用 `VITE_MOONSPRITE_TILED_RASTER=1 node "$D/run.mjs"` 和前述隔离 binary。无保存组 7,984 个样本，间隔中位 32.3 ms；保存组 7,922 个样本，中位 29.0 ms。修复前无保存数据 `$D/evidence-jzrqkd`，诊断回退栈 `$D/escape/trial.log`。`VITE_MOONSPRITE_TILED_RASTER=1 pnpm check:dev -- --risk=high src/renderer/src/core/runtime-raster{.ts,.test.ts}`：模块边界、Web 类型检查及 9 项测试通过。测试包括无副作用的瓦片去重与边缘瓦片计量。
 
+**关闭后的 Worker 和文档引用（2026-12-06，`2edc420d`）：** 沿用上面的满瓦片工程、6 次打开/关闭和 72 次恢复写入。隔离 Vite 探针用一次性 `MessageChannel` 在编码 Worker 内直接读取 LRU 大小、任务数及任务固定的瓦片引用数，同时采 UI 客户端的待完成请求数。每次写入完成、关闭任务完成、关闭后 8 秒及末次 60 秒检查：缓存均为 **4,096 个瓦片 / 67,108,864 字节**，Worker 任务、固定引用、UI 待完成编码请求均为 **0**。没有随周期累加的 Worker 任务或 LRU 字节。缓存字节仅指可复用瓦片的负载，不含编码器工作内存或分配器开销。
+
+UI 端只保留会话、文档、各层及关闭前最终版本、每次捕获的恢复快照的 `WeakRef`，计数时不保留解引用结果。每个周期关闭后 8 秒均能解引用 1 个会话、1 个文档、20 个图层和 20 个最终版本；6 次检查能解引用的恢复快照分别为 1、0、0、1、0、1 个。末次关闭 60 秒时，会话和文档各剩 1/6，图层和最终版本各剩 20/120，恢复快照 **0/72**。未强制 GC；能解引用不等于已证明存在强引用，已清除的弱引用也不表示底层分配已归还操作系统。
+
+在这个时点，探针确认编码请求和任务均为空，才在测试环境终止编码 Worker。再等 60 秒，客户端已无 Worker，UI 侧上述弱引用计数不变。前后各取最后 2 秒的物理占用中位数（MiB）：
+
+| 检查点 | 宿主 | WebContent | GPU | Networking | 同步合计 |
+|---|---:|---:|---:|---:|---:|
+| 关闭后 60 秒，Worker 空闲 | 33.3 | 621.9 | 24.8 | 11.4 | 691.4 |
+| 终止 Worker 后再等 60 秒 | 33.3 | 444.6 | 21.3 | 11.4 | 510.6 |
+
+WebContent 下降 177.3 MiB，大于已计数的 64 MiB LRU；两个窗口之间还多经过 60 秒，没有同等待时长的未终止对照，不能把差额全部归给 Worker。生产生命周期策略未变。下一步是针对仍可解引用的一组 UI 对象查找强引用链，同时以同样的总空闲时间复核 Worker 退出的效果。内存稳定性尚未验收。
+
+证据与复验：`D="$E/dense-life-owners-RGmEQP"; VITE_MOONSPRITE_TILED_RASTER=1 node "$D/run.mjs"`（隔离 debug binary）；`python3 "$D/report.py" "$D/evidence-yC3VGW"`。`observe.mjs` 仅供探针注入；`cycle-*.json` 有每轮任务/缓存与周期末弱引用记录，`late-idle.json`、`retired.json`、`memory.jsonl` 保留两个空闲窗口的依据。12,030 次进程采样；终止后的采样结束才独立解码归档，`verified.json` 的 6 份档案均通过 20,971,520 像素核对。
+
 ### 8.1 生产写入与别名审计（第一批）
 
 以下按**最终写到哪份存储**分类。`markLayerContentChanged` 经 `detachRuntimeRaster` 展开/解绑稀疏元数据、增加内容版本，但返回的仍是原像素视图；它并不复制或撤销此前发出的 TypedArray。只修改这个函数不能实现 COW。

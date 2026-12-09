@@ -1,7 +1,7 @@
 // A document can be visible in several canvas panes. Serialize background pixel
 // edits and the history commands that depend on their published pixels.
 interface PendingAction {
-  kind: 'fill' | 'stroke' | 'gesture' | 'history'
+  kind: 'fill' | 'stroke' | 'gesture' | 'history' | 'selection'
   owner?: object
   controller: AbortController
   run: (signal: AbortSignal) => Promise<void> | void
@@ -41,6 +41,25 @@ function reportErrorsFor(id: string): PendingAction['onError'] {
 
 export function hasPendingRasterStroke(id: string): boolean {
   return queues.get(id)?.actions.some(action => (action.kind === 'stroke' || action.kind === 'gesture') && !action.controller.signal.aborted) === true
+}
+
+const releasedInputs = new WeakSet<AbortController>()
+
+export function markRasterInputReleased(controller: AbortController | undefined): void {
+  if (controller) releasedInputs.add(controller)
+}
+
+/** Open gestures can still cancel when selection changes. Released gestures
+ * own their original editing surface until their final packet is committed. */
+export function deferRasterSelection(id: string, command: () => void): boolean {
+  const queue = queues.get(id)
+  if (!queue || dispatchScopes.has(id) || !queue.actions.some(action => releasedInputs.has(action.controller) && !action.controller.signal.aborted)) return false
+  return deferCommand(id, 'selection', command)
+}
+
+export function hasPendingRasterSelection(id: string): boolean {
+  const queue = queues.get(id)
+  return !!queue && !queue.executingHistory && !dispatchScopes.has(id) && queue.actions.some(action => action.kind === 'selection')
 }
 
 function enqueue(id: string, action: PendingAction): AbortController {
@@ -118,9 +137,13 @@ export function cancelPendingSolidFills(id: string, owner?: object): boolean {
 }
 
 export function deferRasterHistory(id: string, command: () => void): boolean {
+  return deferCommand(id, 'history', command)
+}
+
+function deferCommand(id: string, kind: 'history' | 'selection', command: () => void): boolean {
   const queue = queues.get(id)
   if (!queue || queue.executingHistory || !queue.actions.some(action => !action.controller.signal.aborted)) return false
-  enqueue(id, { kind: 'history', controller: new AbortController(), onError: reportErrorsFor(id), run: () => {
+  enqueue(id, { kind, controller: new AbortController(), onError: reportErrorsFor(id), run: () => {
     queue.executingHistory = true
     try { command() } finally { queue.executingHistory = false }
   } })

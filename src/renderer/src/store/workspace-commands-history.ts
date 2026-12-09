@@ -1,3 +1,4 @@
+import { mutateDocumentSession } from './workspace-mutation'
 import { deferRasterHistory } from '@/core/pending-solid-fill'
 import { pendingGradientFor } from '@/core/canvas-gradient-confirmation'
 import { publishEditorEvent } from '@/core/extension-editor-events'
@@ -219,11 +220,13 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
       return entry
     },
 
-    commitPixelEdit(edit, label, activity) {
+    commitPixelEdit(edit, label, activity, documentId) {
       let committed: HistoryEntry | null = null
-      const current = activeSession(get())
-      const beforeSelection = current ? captureAnimationSelectionHistory(current) : null
-      get().mutateActive((session) => {
+      const state = get()
+      const target = documentId === undefined ? activeSession(state) : state.sessions.find(item => item.document.id === documentId)
+      if (!target) return null
+      const beforeSelection = captureAnimationSelectionHistory(target)
+      mutateDocumentSession(target, (session) => {
         const editedLayer = session.document.layers.find((layer) => layer.id === edit.layerId)
         const layerKind = editedLayer?.kind
         if (layerKind === 'text') {
@@ -254,10 +257,7 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
             contentChanged: true,
             requiresAnimationSync: false
           }
-          const afterSelection = beforeSelection ? captureAnimationSelectionHistory(session) : null
-          const historyEntry = beforeSelection && afterSelection
-            ? historyEntryWithAnimationSelection(session, entry, beforeSelection, afterSelection)
-            : entry
+          const historyEntry = historyEntryWithAnimationSelection(session, entry, beforeSelection, captureAnimationSelectionHistory(session))
           session.history.push(historyEntry)
           const selectedTileId = tilemapEdit.changedTileIds.at(-1)
           if (selectedTileId) {
@@ -285,10 +285,7 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
           densePixels: edit.denseRegion?.count ?? 0
         })
         if (entry) {
-          const afterSelection = beforeSelection ? captureAnimationSelectionHistory(session) : null
-          const historyEntry = beforeSelection && afterSelection
-            ? historyEntryWithAnimationSelection(session, entry, beforeSelection, afterSelection)
-            : entry
+          const historyEntry = historyEntryWithAnimationSelection(session, entry, beforeSelection, captureAnimationSelectionHistory(session))
           committed = historyEntry
           const historyPushStartedAt = operationProbe?.recordOperationStage ? performance.now() : 0
           inheritCommittedPixelChanges(entry, historyEntry)
@@ -310,7 +307,8 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
           measureRuntimeDiagnostic('commit.document-record', () => recordDocumentOperation(session, activity), context)
           operationProbe?.recordOperationStage?.('commit.document-record', performance.now() - documentRecordStartedAt)
         }
-      }, false)
+      }, { change: 'ui' }, recordDocumentOperation)
+      set(state => ({ sessions: [...state.sessions] }))
       return committed
     },
 

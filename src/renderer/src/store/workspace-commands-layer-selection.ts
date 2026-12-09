@@ -5,6 +5,7 @@ import type { WorkspaceLayerCommands } from './workspace-state'
 import type { WorkspaceCommandContext } from './workspace-command-context'
 import { setTimelineActiveContext, clearAnimationItemSelection, animationLayerPanelSelectionRows, AnimationLayerPanelSelectionRow, selectedGroupRows, selectedDirectLayerRows, applyLayerRowSelection } from './workspace-animation-selection'
 import { requestTilesetPanelVisibility, requestTilesetPanelForLayer } from './workspace-tileset-panel'
+import { afterReleasedRaster } from './workspace-raster-selection'
 import { activeSession } from './workspace-access'
 
 
@@ -94,8 +95,8 @@ const applyLayerRowRange = (
     .map((row) => `${row.ownerKind}:${row.id}`)
 }
 
-export function createLayerSelectionCommands({ get, set }: WorkspaceCommandContext<'cancelTextBoxTransform' | 'commitFloatingPaste' | 'mutateActive'>): Pick<WorkspaceLayerCommands, 'selectLayer' | 'selectMoveToolLayer' | 'activateLayerForCanvas' | 'selectGroup' | 'selectLayerRows' | 'clearLayerSelection' | 'toggleGroupCollapsed' | 'revealLayerInPanel' | 'beginLayerPanelTransaction' | 'commitLayerPanelTransaction'> {
-  return {
+export function createLayerSelectionCommands({ get, set }: WorkspaceCommandContext<'cancelTextBoxTransform' | 'commitFloatingPaste' | 'mutateActive'>) {
+  const commands: Pick<WorkspaceLayerCommands, 'selectLayer' | 'selectMoveToolLayer' | 'activateLayerForCanvas' | 'selectGroup' | 'selectLayerRows' | 'clearLayerSelection' | 'toggleGroupCollapsed' | 'revealLayerInPanel' | 'beginLayerPanelTransaction' | 'commitLayerPanelTransaction'> = {
     selectLayer(layerId, mode = 'replace') {
       get().cancelTextBoxTransform()
       get().commitFloatingPaste()
@@ -256,5 +257,14 @@ export function createLayerSelectionCommands({ get, set }: WorkspaceCommandConte
       session.history.endCompound(label)
       set({ sessions: [...state.sessions] })
     }
+  }
+  return {
+    ...commands,
+    selectLayer: afterReleasedRaster(get, commands.selectLayer),
+    selectMoveToolLayer: afterReleasedRaster(get, commands.selectMoveToolLayer),
+    activateLayerForCanvas: afterReleasedRaster(get, commands.activateLayerForCanvas),
+    selectGroup: afterReleasedRaster(get, commands.selectGroup),
+    selectLayerRows: afterReleasedRaster(get, commands.selectLayerRows),
+    clearLayerSelection: afterReleasedRaster(get, commands.clearLayerSelection),
   }
 }

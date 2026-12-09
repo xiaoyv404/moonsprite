@@ -7,13 +7,10 @@ import {
   ensureAnimationDocument,
   parseAnimationCelKey,
   resolveAnimationCel,
-  syncActiveAnimationFrame,
-  stepAnimationFrameId
+  syncActiveAnimationFrame
 } from '@/core/animation'
-import { animationLoopSectionAtFrame, stepAnimationLoopSectionFrameId } from '@/core/animation-loop-sections'
 import { combineSelection } from '@/core/selection'
 import { buildLayerPanelTree } from '@/core/layer-panel-layout'
-import { loadEditorPreferences } from '@/core/file-preferences'
 import { cloneSelectionMask, enterLayerMaskEditing, exitLayerMaskEditing } from './workspace-session'
 import type { WorkspaceAnimationCommands } from './workspace-state'
 import type { WorkspaceCommandContext } from './workspace-command-context'
@@ -24,16 +21,15 @@ import {
   clearAnimationItemSelection
 } from './workspace-animation-selection'
 import { tr } from './workspace-translation'
+import { afterReleasedRaster } from './workspace-raster-selection'
 import { activeSession } from './workspace-access'
 import { clearFreeTileInstanceSelection } from './workspace-free-tile-selection'
 import { requestTilesetPanelForLayer } from './workspace-tileset-panel'
 import { setTimelineActiveFrame, retargetAnimationLoopPlaybackAtFrame } from './workspace-animation-commands-helpers'
-import { animationCellNavigationRow } from './workspace-animation-cell-navigation'
+import { animationCellNavigationRow, animationFrameForNavigation } from './workspace-animation-cell-navigation'
 
-
-
-export function createAnimationSelectionCommands({ get, set }: WorkspaceCommandContext<'commitFloatingPaste' | 'commitSelectionChange' | 'mutateActive' | 'selectAnimationCell' | 'selectAnimationMaskCell' | 'selectAnimationFrame' | 'selectLayer' | 'setActiveAnimationFrame' | 'stepAnimationFrame' | 'stepLayerSelection'>): Pick<WorkspaceAnimationCommands, 'setActiveAnimationFrame' | 'stepAnimationFrame' | 'stepLayerSelection' | 'stepAnimationCell' | 'selectAnimationFrame' | 'selectAnimationCell' | 'selectAnimationMaskCell' | 'selectAnimationMaskRow' | 'selectAnimationCelContent' | 'clearAnimationSelection'> {
-  return {
+export function createAnimationSelectionCommands({ get, set }: WorkspaceCommandContext<'commitFloatingPaste' | 'commitSelectionChange' | 'mutateActive' | 'selectAnimationCell' | 'selectAnimationMaskCell' | 'selectAnimationFrame' | 'selectLayer' | 'setActiveAnimationFrame' | 'stepAnimationFrame' | 'stepLayerSelection'>) {
+  const commands: Pick<WorkspaceAnimationCommands, 'setActiveAnimationFrame' | 'stepAnimationFrame' | 'stepLayerSelection' | 'stepAnimationCell' | 'selectAnimationFrame' | 'selectAnimationCell' | 'selectAnimationMaskCell' | 'selectAnimationMaskRow' | 'selectAnimationCelContent' | 'clearAnimationSelection'> = {
     setActiveAnimationFrame(frameId) {
       get().commitFloatingPaste()
       get().mutateActive((session) => {
@@ -66,27 +62,8 @@ export function createAnimationSelectionCommands({ get, set }: WorkspaceCommandC
       get().commitFloatingPaste()
       const session = activeSession(get())
       if (!session) return
-      const timeline = (session.document.animation ?? ensureAnimationDocument(session.document))
-      if (timeline.frames.length < 2 || Math.sign(delta) === 0) return
-      const current = timeline.frames.findIndex((frame) => frame.id === timeline.activeFrameId)
-      const direction = Math.sign(delta)
-      const skipDisabledFrames = loadEditorPreferences().skipDisabledFrames
-      // Manual arrow navigation follows the selected playback mode. A tag
-      // constrains navigation to its loop section; all-frames and once use
-      // the complete timeline so navigation can leave a section normally.
-      const activeLoopSection = session.animationPlaybackMode === 'tag'
-        ? animationLoopSectionAtFrame(timeline, timeline.activeFrameId)
-        : null
-      const loopSectionFrameId = activeLoopSection ? stepAnimationLoopSectionFrameId(timeline, activeLoopSection, timeline.activeFrameId, direction > 0 ? 1 : -1, skipDisabledFrames) : null
-      const frameId = skipDisabledFrames ? (activeLoopSection ? loopSectionFrameId : stepAnimationFrameId(timeline, current < 0 ? '' : timeline.activeFrameId, direction > 0 ? 1 : -1)) : null
-      const frame = skipDisabledFrames
-        ? frameId
-          ? timeline.frames.find((candidate) => candidate.id === frameId)
-          : null
-        : activeLoopSection
-          ? timeline.frames.find((candidate) => candidate.id === (loopSectionFrameId ?? ''))
-          : timeline.frames[current < 0 ? (direction > 0 ? 0 : timeline.frames.length - 1) : (current + direction + timeline.frames.length) % timeline.frames.length]
-      if (!frame || frame.id === timeline.activeFrameId) return
+      const frame = animationFrameForNavigation(session, delta)
+      if (!frame) return
       // Keyboard frame stepping is active-only navigation. Any explicit
       // timeline item selection belongs to the frame that was just left and
       // must not be carried over to the destination frame.
@@ -471,5 +448,17 @@ export function createAnimationSelectionCommands({ get, set }: WorkspaceCommandC
         true
       )
     }
+  }
+  return {
+    setActiveAnimationFrame: afterReleasedRaster(get, commands.setActiveAnimationFrame),
+    stepAnimationFrame: afterReleasedRaster(get, commands.stepAnimationFrame),
+    stepLayerSelection: afterReleasedRaster(get, commands.stepLayerSelection),
+    stepAnimationCell: afterReleasedRaster(get, commands.stepAnimationCell),
+    selectAnimationFrame: afterReleasedRaster(get, commands.selectAnimationFrame),
+    selectAnimationCell: afterReleasedRaster(get, commands.selectAnimationCell),
+    selectAnimationMaskCell: afterReleasedRaster(get, commands.selectAnimationMaskCell),
+    selectAnimationMaskRow: afterReleasedRaster(get, commands.selectAnimationMaskRow),
+    selectAnimationCelContent: afterReleasedRaster(get, commands.selectAnimationCelContent),
+    clearAnimationSelection: afterReleasedRaster(get, commands.clearAnimationSelection),
   }
 }

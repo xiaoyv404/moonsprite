@@ -300,7 +300,7 @@ export interface WorkspaceHistoryCommands {
   applySmoothBrushStroke(edit: PixelEdit, stroke: { visited: Set<number> }): boolean
   cancelSmoothBrushStroke(edit: PixelEdit): void
   commitLiquifyStroke(edit: PixelEdit, label: string, compound: boolean, activity?: { stroke?: boolean; durationMs?: number }, push?: boolean): HistoryEntry | null
-  commitPixelEdit(edit: PixelEdit, label: string, activity?: { stroke?: boolean; durationMs?: number }): HistoryEntry | null
+  commitPixelEdit(edit: PixelEdit, label: string, activity?: { stroke?: boolean; durationMs?: number }, documentId?: string): HistoryEntry | null
   commitTilemapEdit(edit: TilemapEdit, label: string, activity?: { stroke?: boolean; durationMs?: number }): HistoryEntry | null
   commitTilemapTilesetEdit(edit: TilemapTilesetEdit, label: string, activity?: { stroke?: boolean; durationMs?: number }): HistoryEntry | null
   pushHistory(entry: HistoryEntry, documentId?: string): void

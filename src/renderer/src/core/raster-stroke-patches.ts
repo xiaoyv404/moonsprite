@@ -5,6 +5,8 @@ import type { SelectionRect } from '@shared/types-selection'
 import { getLayerStorageOrigin } from './document-model'
 import { unionSelectionRects } from './document-composite-plan'
 import type { PixelEdit, PixelEditPoints } from './history'
+import { lazyRuntimeRasterForSurface } from './runtime-raster'
+export { prepareRasterStrokePublication } from './runtime-raster'
 import { withPackedRasterPointEdit } from './raster-packed-edit'
 
 /** Layer-local indices retain the source geometry for undo after a resize. */
@@ -36,6 +38,8 @@ function rememberRasterStrokePatch(document: SpriteDocument, layer: RasterLayer,
 }
 
 export function publishRasterStrokePatch(document: SpriteDocument, layer: RasterLayer, edit: PixelEdit, points: PixelEditPoints, dirtyRect: SelectionRect): void {
+  if (!points.count) return
+  if (lazyRuntimeRasterForSurface(layer)) throw new Error('Prepare lazy raster storage before publishing a stroke')
   rememberRasterStrokePatch(document, layer, edit, points, dirtyRect)
   withPackedRasterPointEdit(layer, raster => {
     for (let i = 0; i < points.count; i++) raster.write(points.indices[i], points.after[i])

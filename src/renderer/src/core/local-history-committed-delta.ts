@@ -15,7 +15,7 @@ export function localHistoryDocumentShape(document: SpriteDocument): string {
     const runtime = lazyRuntimeRasterForSurface(surface)
     const tiled = tiledContentIdentity(surface), key = tiled ?? runtime ?? surface.pixels.buffer
     if (!aliases.has(key)) aliases.set(key, aliases.size)
-    return [aliases.get(key), tiled || runtime ? 0 : surface.pixels.byteOffset, tiled ? surface.width * surface.height * 4 : runtime ? 0 : surface.pixels.byteLength]
+    return [aliases.get(key), tiled || runtime ? 0 : surface.pixels.byteOffset, tiled || runtime ? surface.width * surface.height * 4 : surface.pixels.byteLength]
   }
   return JSON.stringify([
     document.width, document.height, document.colorMode, document.pixelFormat, document.palette,

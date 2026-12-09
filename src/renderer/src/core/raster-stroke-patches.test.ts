@@ -4,8 +4,9 @@ import { beginPixelEdit, commitPixelEdit, getCommittedPixelChanges, pixelEditHas
 import { decodeHistoryDelta, encodeHistoryDelta } from './local-history-archive'
 import { captureCommittedHistoryDelta, cloneHistoryDocument, hydrateLocalHistoryDelta } from './local-history-delta'
 import { publishedRaster } from './raster-storage/surface'
-import { readSurfacePackedRegion } from './runtime-raster'
-import { getRasterStrokeAnchorBaseline, publishRasterStrokePatch, rollbackRasterStrokePatches } from './raster-stroke-patches'
+import { installRuntimeRaster, lazyRuntimeRasterForSurface, readSurfacePackedRegion, shareRasterSurface, surfacePixelsMaterialized } from './runtime-raster'
+import { localHistoryDocumentShape } from './local-history-committed-delta'
+import { getRasterStrokeAnchorBaseline, prepareRasterStrokePublication, publishRasterStrokePatch, rollbackRasterStrokePatches } from './raster-stroke-patches'
 import { activateAnimationFrame, animationLayerAtFrame, duplicateAnimationFrame, syncActiveAnimationLayer } from './animation'
 import { encodeProject, decodeProject } from './project-format'
 
@@ -95,6 +96,58 @@ it('maps a growing layer across packets and retains a newer overlapping writer d
   publishRasterStrokePatch(doc, layer, beginPixelEdit(layer.id), packet([2], [3], [2]), area)
   rollbackRasterStrokePatches(layer, edit, getLayerStorageOrigin(layer))
   expect(row(doc)).toEqual([0, 0, 2, 0, 0, 0])
+})
+
+function lazyFixture() {
+  // Two visible bytes in a logical 256 MiB raster. Install 17 stored tiles
+  // so preparation must yield at least once even on a fast machine.
+  const width = 8192, height = 8192, tileSize = 64, doc = createDocument('lazy stroke', 1, 1, 'rgba')
+  doc.width = width; doc.height = height
+  const layer = doc.layers[0], cel = doc.animation!.cels[0].surface!
+  const tileOffsets = new Int32Array(width / tileSize * height / tileSize), data = new Uint8Array(17 * tileSize * tileSize * 4)
+  for (let i = 0; i < 17; i++) tileOffsets[i] = 1 + i * tileSize * tileSize * 4
+  data[0] = 7; data[16 * tileSize * tileSize * 4] = 9
+  const runtime = { kind: 'sparse-tiles-v1' as const, format: 'rgba' as const, width, height, tileSize, tileOffsets, data }
+  for (const surface of [layer, cel]) {
+    surface.width = width; surface.height = height
+    installRuntimeRaster(surface, runtime)
+  }
+  return { doc, layer, cel, runtime }
+}
+
+it('prepares only stored tiles of a 256 MiB lazy layer and publishes to aliases without dense access', async () => {
+  const { doc, layer, cel } = lazyFixture(), alias = shareRasterSurface(layer), shape = localHistoryDocumentShape(doc)
+  const edit = beginPixelEdit(layer.id)
+  const first = packet([0], [7], [10]), area = { x: 0, y: 0, width: 1, height: 1 }
+  expect(() => publishRasterStrokePatch(doc, layer, edit, first, area)).toThrow('Prepare lazy raster storage')
+  expect(edit.strokePatches).toBeUndefined()
+  expect(surfacePixelsMaterialized(layer)).toBe(false)
+  await prepareRasterStrokePublication(layer, new AbortController().signal, () => true)
+  const baseline = publishedRaster(layer)!
+  expect(Array.from(baseline.tiles())).toHaveLength(2)
+  expect(publishedRaster(cel)).toBe(baseline)
+  expect(publishedRaster(alias)).toBe(baseline)
+  expect(localHistoryDocumentShape(doc)).toBe(shape)
+  publishRasterStrokePatch(doc, layer, edit, packet([0], [7], [10]), { x: 0, y: 0, width: 1, height: 1 })
+  expect(publishedRaster(cel)?.read(0, 0)).toBe(10)
+  expect(publishedRaster(cel)?.read(1024, 0)).toBe(9)
+  expect(surfacePixelsMaterialized(layer)).toBe(false)
+  expect(surfacePixelsMaterialized(alias)).toBe(false)
+  const entry = commitPixelEdit(doc, edit, 'paint', true)!
+  expect(captureCommittedHistoryDelta(doc, entry)?.stroke?.patches).toBe(edit.strokePatches)
+  entry.undo(); expect(publishedRaster(alias)?.read(0, 0)).toBe(7)
+  entry.redo(); rollbackRasterStrokePatches(alias, edit); expect(publishedRaster(cel)?.read(0, 0)).toBe(7)
+})
+
+it('leaves a superseded preflight and every lazy alias untouched between batches', async () => {
+  const { layer, runtime, cel } = lazyFixture(), controller = new AbortController()
+  const work = prepareRasterStrokePublication(layer, controller.signal, () => true)
+  controller.abort()
+  await expect(work).rejects.toMatchObject({ name: 'AbortError' })
+  expect(lazyRuntimeRasterForSurface(cel)).toBe(runtime)
+  expect(lazyRuntimeRasterForSurface(layer)).toBe(runtime)
+  expect(surfacePixelsMaterialized(layer)).toBe(false)
+  expect(publishedRaster(layer)).toBeNull()
 })
 
 it('replays sparse indices relative to storage origin and clips pixels beyond shifted bounds', () => {

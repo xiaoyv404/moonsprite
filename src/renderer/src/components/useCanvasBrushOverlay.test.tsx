@@ -14,13 +14,9 @@ it('invalidates and clears the liquify overlay when a group is selected without 
   session.tool = 'liquify'
   const input = new CanvasInputState()
   input.pointer.visible = true
-  const request = vi.fn(() => 1)
-  vi.stubGlobal('requestAnimationFrame', request)
-  vi.stubGlobal('cancelAnimationFrame', vi.fn())
-  const { result } = renderHook(() => useCanvasBrushOverlay({ session, inputRef: { current: input }, brushPreviewMode: 'full-edge', drawingBrushPreviewEnabled: true, scheduleDraw: vi.fn() } as unknown as Parameters<typeof useCanvasBrushOverlay>[0]))
+  const request = vi.fn()
+  const { result } = renderHook(() => useCanvasBrushOverlay({ session, inputRef: { current: input }, brushPreviewMode: 'full-edge', drawingBrushPreviewEnabled: true, requestBrushFrame: request, scheduleDraw: vi.fn() } as unknown as Parameters<typeof useCanvasBrushOverlay>[0]))
   expect(result.current.brushPreviewOverlaySupported(session)).toBe(true)
-  // Flush the initial scheduled draw, whose canvas is not mounted in this hook test.
-  act(() => { (request.mock.calls[0] as unknown as [FrameRequestCallback])[0](0) })
   request.mockClear()
   act(() => {
     session.selectedGroupIds = ['group']
@@ -48,6 +44,7 @@ it('suppresses the brush overlay while Ctrl temporarily activates the move tool'
       brushPreviewMode: 'full-edge',
       drawingBrushPreviewEnabled: true,
       scheduleDraw: vi.fn(),
+      requestBrushFrame: vi.fn(),
       temporaryMoveActive: () => true
     } as unknown as Parameters<typeof useCanvasBrushOverlay>[0])
   )

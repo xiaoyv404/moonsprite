@@ -27,13 +27,7 @@ export function renderCanvasStatus({
   displayContext,
   statusGuideContext,
   activeTheme,
-  inputRef,
-  currentSession,
-  publishedSelectionSizePreviewRef,
-  session,
   t,
-  drawSelectionOverlay,
-  brushPreviewDrawRef,
   canvasStatusBottomInset
 }: {
   rect: {
@@ -49,13 +43,7 @@ export function renderCanvasStatus({
   displayContext: CanvasRenderingContext2D
   statusGuideContext?: import('./canvas-selection-renderer').RasterContext2D
   activeTheme: import('@/core/theme').ResolvedTheme
-  inputRef: React.RefObject<import('@/core/canvas-input').CanvasInputState>
-  currentSession: DocumentSession
-  publishedSelectionSizePreviewRef: React.RefObject<SelectionSizePreviewDetail | null>
-  session: DocumentSession
   t: (key: import('@/locales/contracts').TranslationKey, params?: import('@/locales/contracts').TranslationParams) => string
-  drawSelectionOverlay: () => void
-  brushPreviewDrawRef: React.RefObject<() => void>
   canvasStatusBottomInset: number
 }) {
   const statusBaselineY = canvasStatusTextBaselineY(rect.height, canvasStatusBottomInset)
@@ -86,7 +74,6 @@ export function renderCanvasStatus({
     activeTheme.variables['--theme-selection-outline-light']
   )
   statusContext.font = '12px ui-monospace, SFMono-Regular, Consolas, monospace'
-  publishCanvasPointerStatus(inputRef.current, session, currentSession.shapeRatio, publishedSelectionSizePreviewRef)
   statusContext.fillText(`${document.width} x ${document.height}`, 12, statusBaselineY)
   if (view.mirrored || view.mirroredVertical) {
     const mirrorLabel =
@@ -94,8 +81,6 @@ export function renderCanvasStatus({
     statusContext.fillText(t('canvas.mirror.current', { label: mirrorLabel }), 12, statusBaselineY - 18)
   }
   statusContext.restore()
-  drawSelectionOverlay()
-  brushPreviewDrawRef.current()
 }
 
 export function publishCanvasPointerStatus(input: CanvasInputState, session: DocumentSession, shapeRatio: DocumentSession['shapeRatio'],

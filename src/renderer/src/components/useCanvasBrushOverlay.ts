@@ -70,6 +70,7 @@ interface Ports {
   ) => (x: number, y: number, replacement: RgbaColor) => RgbaColor
   readonly activeTheme: import('@/core/theme').ResolvedTheme
   readonly scheduleDraw: () => void
+  readonly requestBrushFrame: () => void
   readonly activeToolBrushSize: number | null
   readonly temporaryMoveActive?: (
     event: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
@@ -83,9 +84,7 @@ export function useCanvasBrushOverlay(ports: Ports) {
   })
   const brushPreviewCanvasRef = useRef<HTMLCanvasElement>(null)
   const damageRef = useRef(new CanvasOverlayDamage())
-  const brushPreviewDrawRef = useRef<() => void>(() => {})
   const frameHoverRef = useRef<FrameHoverPreview | null>(null)
-  const brushPreviewRequestRef = useRef<number | null>(null)
   const brushPreviewCompositeCacheRef = useRef<BrushPreviewCompositeCache | null>(null)
   const brushPreviewStackCacheRef = useRef<BrushPreviewStackCache | null>(null)
   const brushPreviewOverlaySupported = (currentSession: DocumentSession): boolean => {
@@ -146,12 +145,9 @@ export function useCanvasBrushOverlay(ports: Ports) {
       Math.abs(ports.liveViewRef.current.rotation) < 0.000001
     )
   }
-  const drawBrushPreviewOverlay = (): void => {
+  const drawBrushPreviewOverlay = (storedSession: DocumentSession, active?: DocumentSession): void => {
     const overlay = brushPreviewCanvasRef.current
     if (!overlay) return
-    const storedSession = useWorkspace.getState().sessions.find((item) => item.document.id === ports.session.document.id) ?? ports.session
-    const state = useWorkspace.getState()
-    const active = state.sessions.find(item => item.document.id === state.activeId)
     const shared = active && active !== storedSession ? shareCanvasToolSettings(storedSession, active) : storedSession
     const currentSession = canvasBrushSizePreviewSession(ports.inputRef.current, shared)
     const rect = ports.stageSize()
@@ -342,14 +338,7 @@ export function useCanvasBrushOverlay(ports: Ports) {
     }
     outline.stroke(context, ports.canvasRef.current ?? undefined, ports.brushEdgeColor)
   }
-  const scheduleBrushPreviewOverlay = (): void => {
-    if (brushPreviewRequestRef.current !== null) return
-    brushPreviewRequestRef.current = window.requestAnimationFrame(() => {
-      brushPreviewRequestRef.current = null
-      brushPreviewDrawRef.current()
-    })
-  }
-  brushPreviewDrawRef.current = drawBrushPreviewOverlay
+  const scheduleBrushPreviewOverlay = (): void => ports.requestBrushFrame()
   // A non-active pane does not receive a React prop change when the active
   // session mutates its brush size in place. Redraw it while the pointer is
   // over that pane so the shared brush preview stays live without a click.
@@ -377,15 +366,13 @@ export function useCanvasBrushOverlay(ports: Ports) {
   ])
   useEffect(
     () => () => {
-      if (brushPreviewRequestRef.current !== null) window.cancelAnimationFrame(brushPreviewRequestRef.current)
       frameHoverRef.current = null
-      brushPreviewRequestRef.current = null
     },
     [ports.session.document.id]
   )
   return {
     brushPreviewCanvasRef,
-    brushPreviewDrawRef, frameHoverRef,
+    drawBrushPreviewOverlay, frameHoverRef,
     brushPreviewCompositeCacheRef,
     brushPreviewStackCacheRef,
     brushPreviewOverlaySupported,

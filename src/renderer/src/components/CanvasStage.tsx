@@ -39,7 +39,7 @@ import { useCanvasSelectionTransform } from './useCanvasSelectionTransform'
 import { useCanvasRotatableGeometry } from './useCanvasRotatableGeometry'
 import { useCanvasSelectionOverlay } from './useCanvasSelectionOverlay'
 import { useCanvasBrushOverlay } from './useCanvasBrushOverlay'
-import { useCanvasRenderEngine } from './useCanvasRenderEngine'
+import { useCanvasRenderEngine, type CanvasFrameInput } from './useCanvasRenderEngine'
 import { useCanvasStrokeClock } from './useCanvasStrokeClock'
 import { useCanvasLayerFeedback } from './useCanvasLayerFeedback'
 import { useCanvasBoundsPreview } from './useCanvasBoundsPreview'
@@ -71,7 +71,6 @@ import rotationBackground5 from '@/assets/rotation-indicator/background-5.png'
 import rotationBackground6 from '@/assets/rotation-indicator/background-6.png'
 import rotationPointer from '@/assets/rotation-indicator/pointer.png'
 import { renderCanvasFrame } from './canvas-render-frame'
-import { canvasStageIsVisible } from './canvas-stage-visibility'
 import { subscribeAnimationTweenPreview } from './animation-tween-preview'
 import { type GradientEditHandle } from '@/core/canvas-gradient-confirmation'
 import { useCanvasGradientConfirmation } from './useCanvasGradientConfirmation'
@@ -182,16 +181,9 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
   // Keyboard listeners intentionally live across brush changes. Deferred draws
   // must therefore resolve the current render function instead of the brush
   // configuration that was active when the listener was registered.
-  const drawRef = useRef<() => void>(() => {})
   const requestDrawRef = useRef<() => void>(() => {})
   const refreshPenCursorRef = useRef<() => void>(() => {})
-  const selectionOverlayDrawRef = useRef<() => void>(() => {})
   const publishedSelectionSizePreviewRef = useRef<import('./selection-size-preview-events').SelectionSizePreviewDetail | null>(null)
-  const hoverStatusFrame = useRef<number | null>(null)
-  useLayoutEffect(() => () => {
-    if (hoverStatusFrame.current !== null) window.cancelAnimationFrame(hoverStatusFrame.current)
-    hoverStatusFrame.current = null
-  }, [session.document.id])
   const lineAnchorHistoryRef = useRef<LineAnchorHistory | null>(null)
   const activeViewDrag = inputRef.current.drag?.kind === 'pan' || inputRef.current.drag?.kind === 'zoom-drag' || inputRef.current.drag?.kind === 'rotate-view'
   const {
@@ -320,7 +312,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     get liveViewRef() { return liveViewRef },
     get session() { return session },
     get pendingViewRef() { return pendingViewRef },
-    drawNow: () => drawRef.current(),
+    drawNow: () => pipeline.presentNow(),
     get scheduleDraw() { return scheduleDraw }
   })
   const { penCursorRef, adaptiveCursorRef, cursorPreferencesRef, hidePenCursor, refreshPenCursor, syncPenCursor } = useCanvasPenCursor({
@@ -359,7 +351,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     get invalidateCompositeRect() { return invalidateCompositeRect },
     get invalidateOnionSkinDragFrames() { return invalidateOnionSkinDragFrames },
     get tilemapEditClipForCell() { return tilemapEditClipForCell },
-    get drawSelectionOverlay() { return drawSelectionOverlay },
+    drawSelectionOverlay: () => pipeline.request('selection'),
     get inputRef() { return inputRef },
     get selectionTransformModifierState() { return selectionTransformModifierState },
     get multipleAnimationSelection() { return multipleAnimationSelection },
@@ -382,7 +374,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     get symmetryCenter() { return symmetryCenter }
   })
   const { selectionBoundaryCacheRef, polygonPathPreviewRenderCacheRef, drawSelectionOverlay } = useCanvasSelectionOverlay({
-    get selectionOverlayDrawRef() { return selectionOverlayDrawRef },
+    requestSelectionFrame: () => pipeline.request('selection'),
     get canvasRef() { return canvasRef },
     get selectionCanvasRef() { return selectionCanvasRef },
     get session() { return session },
@@ -405,12 +397,13 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
   })
   const {
     brushPreviewCanvasRef,
-    brushPreviewDrawRef, frameHoverRef,
+    drawBrushPreviewOverlay, frameHoverRef,
     brushPreviewCompositeCacheRef,
     brushPreviewStackCacheRef,
     brushPreviewOverlaySupported,
     scheduleBrushPreviewOverlay
   } = useCanvasBrushOverlay({
+    requestBrushFrame: () => pipeline.request('brush'),
     get shiftOverlay(): import('./canvas-shift-pencil-overlay').ShiftOverlayConfig { return { enabled: shiftLinePreviewEnabled && lineConnectionConfigured && !canvasResizePreviewRef.current, balanced: balancedStraightLines,
       segment: (from, to) => resolveStraightLine(from, to, modifierActive({ ctrlKey: inputRef.current.ctrlHeld, metaKey: false, altKey: inputRef.current.altHeld, shiftKey: inputRef.current.shiftHeld }, 'constrainLineDirections')) } },
     get canvasRef() { return canvasRef },
@@ -455,6 +448,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     invalidateCompositeRect,
     invalidateStrokeSegment,
     invalidateOnionSkinDragFrames,
+    pipeline,
     scheduleDraw,
     cursorCompositePointSamplerFor,
     cursorCompositePointReplacementSamplerFor
@@ -465,7 +459,13 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     get activeBrushImage() { return activeBrushImage },
     get symmetryCenter() { return symmetryCenter },
     get inputRef() { return inputRef },
-    get drawRef() { return drawRef },
+    renderScene: input => renderScene(input),
+    renderBrush: ({ base, active }) => drawBrushPreviewOverlay(base, active),
+    renderSelection: ({ base }) => drawSelectionOverlay(base),
+    publishHoverStatus: () => {
+      const current = liveInputSession()
+      if (inputRef.current.pointer.visible && !inputRef.current.drag) publishCanvasPointerStatus(inputRef.current, current, current.shapeRatio, publishedSelectionSizePreviewRef)
+    },
     get requestDrawRef() { return requestDrawRef },
     get canvasResizePreviewRef() { return canvasResizePreviewRef },
     get pendingCanvasResizeRef() { return pendingCanvasResizeRef },
@@ -521,6 +521,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     clickFlashCacheRef,
     moveLayerClickFlashRef,
     moveLayerClickFlashTimerRef,
+    didPresentFlash,
     freeTileInstanceFlashRef,
     topEditableLayerAt,
     alignmentDragFields,
@@ -840,9 +841,9 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     [session.document.id]
   )
   useEffect(() => subscribeAnimationTweenPreview(session.document.id, () => scheduleDraw()), [session.document.id])
-  const draw = (): void => {
-    if (!canvasStageIsVisible(canvasRef.current, useWorkspace.getState().activeId)) return
-    renderCanvasFrame({
+  const draw = (): void => pipeline.presentNow()
+  const renderScene = ({ base, active }: CanvasFrameInput): (() => void) | void => {
+    return renderCanvasFrame({
       resources: {
         canvasRef,
         guideCanvasRef,
@@ -877,9 +878,8 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
         moveLayerContentPreviewRef,
         autoSlicePreviewRef,
         publishedSelectionSizePreviewRef,
-        brushPreviewDrawRef, frameHoverRef,
-        publishedCanvasPreviewRef,
-        moveLayerClickFlashTimerRef
+        frameHoverRef,
+        publishedCanvasPreviewRef
       },
       settings: {
         useLocalCursors: canvasPreferences.useLocalCursors,
@@ -931,7 +931,6 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
         activeDocumentId
       },
       geometry: {
-        sharedCanvasSession,
         sessionWithActiveQuickTool,
         temporaryMoveActive,
         stageSize,
@@ -952,14 +951,12 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
         brushPreviewOverlaySupported,
         snapBrushPointToGrid,
         applyViewRotation,
-        drawSelectionOverlay,
         cloneSelectionQuad,
-        scheduleDraw
+        didPresentFlash
       },
-      readSession: () => useWorkspace.getState().sessions.find((item) => item.document.id === session.document.id) ?? session
+      baseSession: base, sharedSession: sharedCanvasSession(base, active)
     })
   }
-  drawRef.current = draw
   const { quickSelectionPressRef, quickSelectionHandledAtRef, quickSelectionCellAt, quickSelectCell } = useCanvasQuickSelection({
     get checkerboard() { return checkerboard },
     get inputRef() { return inputRef },
@@ -1063,7 +1060,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     get selectionPreviewColor() { return selectionPreviewColor },
     get magicGestureRef() { return magicGestureRef },
     get t() { return t },
-    get drawSelectionOverlay() { return drawSelectionOverlay },
+    drawSelectionOverlay: () => pipeline.request('selection'),
     get magicWandWorkerRef() { return magicWandWorkerRef },
     get magicPreviewFlash() { return magicPreviewFlash },
     get optimizedRotationEnabled() { return optimizedRotationEnabled }
@@ -1377,14 +1374,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     get startRaster() { return startRaster }
   })
   const handlePointerMove = createCanvasPointerMove({
-    scheduleHoverStatus() {
-      if (hoverStatusFrame.current !== null) return
-      hoverStatusFrame.current = window.requestAnimationFrame(() => {
-        hoverStatusFrame.current = null
-        const current = liveInputSession()
-        if (inputRef.current.pointer.visible && !inputRef.current.drag) publishCanvasPointerStatus(inputRef.current, current, current.shapeRatio, publishedSelectionSizePreviewRef)
-      })
-    },
+    scheduleHoverStatus: () => pipeline.request('hover-status'),
     get useLocalCursors() { return canvasPreferences.useLocalCursors },
     get inputRef() { return inputRef },
     get navigationInput() { return navigationInput },

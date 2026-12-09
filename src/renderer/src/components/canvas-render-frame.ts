@@ -6,7 +6,7 @@ import { prepareCanvasGuideOverlay } from './canvas-guide-overlay'
 import { renderCanvasContent } from './canvas-render-content'
 import { createFrameHoverPreview, frameHoverTool, type FrameHoverPreview } from './canvas-frame-hover'
 import { createCanvasPreviewPixels } from './canvas-render-preview-pixels'
-import { createCanvasTilePreview, publishCanvasTilePreview } from './canvas-render-tile-preview'
+import { createCanvasTilePreview, renderCanvasTilePreview, publishCanvasTilePreview } from './canvas-render-tile-preview'
 import { createCanvasSelectionPaths } from './canvas-render-selection-paths'
 import { createCanvasBrushPath } from './canvas-render-brush-path'
 import { renderCanvasOutline, renderCanvasShapePreview, renderCanvasConnectedLine } from './canvas-render-shape-preview'
@@ -19,7 +19,7 @@ import { renderCanvasTileBrush } from './canvas-render-tile-brush'
 import { renderCanvasFreeTileBrush } from './canvas-render-free-tile-brush'
 import { renderCanvasBrush } from './canvas-render-brush'
 import { renderCanvasAirbrush } from './canvas-render-airbrush'
-import { renderCanvasStatus } from './canvas-render-status'
+import { renderCanvasStatus, publishCanvasPointerStatus } from './canvas-render-status'
 import { publishCanvasFramePreview } from './canvas-render-publish'
 import { isWorkspaceResizing, recordWorkspaceResizeStage, recordWorkspaceResizeContext } from './workspace-resize'
 import { measureRuntimeStages } from '@/core/runtime-diagnostic-stages'
@@ -28,7 +28,6 @@ import { activeLayerMask, activePaintLayer, selectedTransformLayersAreEditable }
 import { createCanvasRenderPlan, deviceAlignedCanvasRect, repeatedDeviceAlignedCanvasRect } from '@/core/canvas-render-plan'
 import { canvasBackingRatioForInterfaceScale } from '@/core/canvas-interface-scale'
 import { deferredSelectionPreviewOwner, temporaryMoveSuppressesToolPreview } from '@/core/canvas-input'
-import { presentCanvasClickFlash } from './canvas-click-flash'
 import { type RasterContext2D } from '@/components/canvas-selection-renderer'
 import { resizeOffscreenCanvas, clearCanvasBacking, syncCanvasDisplaySize } from '@/components/canvas-display-size'
 import { pixelSamplingMode } from '@/core/pixel-display'
@@ -105,10 +104,8 @@ export interface CanvasRenderContext {
     moveLayerContentPreviewRef: React.RefObject<import('@/components/canvas-move-selection').CanvasMoveLayerContentPreview | null>
     autoSlicePreviewRef: React.RefObject<import('@shared/types-selection').SelectionRect[] | null>
     publishedSelectionSizePreviewRef: React.RefObject<import('./selection-size-preview-events').SelectionSizePreviewDetail | null>
-    brushPreviewDrawRef: React.RefObject<() => void>
     frameHoverRef: React.RefObject<FrameHoverPreview | null>
     publishedCanvasPreviewRef: React.RefObject<import('@/core/canvas-preview-lifecycle').CanvasPreviewSnapshot | null>
-    moveLayerClickFlashTimerRef: React.RefObject<number | null>
   }
   settings: {
     useLocalCursors?: boolean
@@ -161,7 +158,6 @@ export interface CanvasRenderContext {
     activeDocumentId: string | null
   }
   geometry: {
-    sharedCanvasSession: (current: import('@/store/workspace-types').DocumentSession) => import('@/store/workspace-types').DocumentSession
     sessionWithActiveQuickTool: (current: import('@/store/workspace-types').DocumentSession) => import('@/store/workspace-types').DocumentSession
     temporaryMoveActive: (
       event: Pick<KeyboardEvent, 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>,
@@ -225,18 +221,18 @@ export interface CanvasRenderContext {
       currentSession?: import('@/store/workspace-types').DocumentSession
     ) => import('@/core/canvas-input').CanvasPoint
     applyViewRotation: (context: CanvasRenderingContext2D, width: number, height: number, view: import('@shared/types-view').ViewState) => void
-    drawSelectionOverlay: () => void
     cloneSelectionQuad: (quad: import('@shared/types-selection').SelectionQuad | null | undefined) => import('@shared/types-selection').SelectionQuad | null
-    scheduleDraw: () => void
+    didPresentFlash: (flash: MoveLayerClickFlash) => void
   }
-  readSession: () => DocumentSession
+  baseSession: DocumentSession
+  sharedSession: DocumentSession
 }
 
 /** Paints a frame from explicit resources, settings and geometry.
  * The renderer never subscribes to or retrieves the global workspace. */
-export function renderCanvasFrame(frame: CanvasRenderContext): void {
-  measureRuntimeStages('canvas.stage.draw', checkpoint => renderFrame(frame, checkpoint), () => {
-    const session = frame.readSession()
+export function renderCanvasFrame(frame: CanvasRenderContext): (() => void) | void {
+  return measureRuntimeStages('canvas.stage.draw', checkpoint => renderFrame(frame, checkpoint), () => {
+    const session = frame.baseSession
     return { documentId: session.document.id, tool: session.tool, contentRevision: session.contentRevision,
       ...(session.tool === 'shape' ? { shapeKind: session.shapeKind, strokeWidth: session.brushSize, layerCount: session.document.layers.length } : {}),
       zoom: frame.resources.liveViewRef.current.zoom, gesture: frame.resources.inputRef.current.drag?.kind ?? 'none',
@@ -248,7 +244,7 @@ export function renderCanvasFrame(frame: CanvasRenderContext): void {
   })
 }
 
-function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => void): void {
+function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => void): (() => void) | void {
   const {
     canvasRef,
     inputRef,
@@ -282,9 +278,8 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     moveLayerContentPreviewRef,
     autoSlicePreviewRef,
     publishedSelectionSizePreviewRef,
-    brushPreviewDrawRef, frameHoverRef,
-    publishedCanvasPreviewRef,
-    moveLayerClickFlashTimerRef
+    frameHoverRef,
+    publishedCanvasPreviewRef
   } = frame.resources
   const {
     session,
@@ -334,7 +329,6 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     t
   } = frame.settings
   const {
-    sharedCanvasSession,
     sessionWithActiveQuickTool,
     temporaryMoveActive,
     stageSize,
@@ -355,9 +349,8 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     brushPreviewOverlaySupported,
     snapBrushPointToGrid,
     applyViewRotation,
-    drawSelectionOverlay,
     cloneSelectionQuad,
-    scheduleDraw
+    didPresentFlash
   } = frame.geometry
 
   const performanceProbe = window.__moonSpriteCanvasProbe
@@ -369,8 +362,8 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
   // move tool. Keep the real paint session during the modifier preview so
   // the quick-move target cannot suppress the brush preview.
   const brushSizeAdjustmentActive = Boolean(inputRef.current.modifierBrushSize)
-  const baseSession = frame.readSession()
-  const sharedSession = sharedCanvasSession(baseSession)
+  const baseSession = frame.baseSession
+  const sharedSession = frame.sharedSession
   const currentSession = brushSizeAdjustmentActive ? canvasBrushSizePreviewSession(inputRef.current, sharedSession) : sessionWithActiveQuickTool(sharedSession)
   const currentActiveLayer = activePaintLayer(currentSession)
   const currentLayerMask = activeLayerMask(currentSession)
@@ -793,16 +786,14 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     drag
   }
   if (!separateHover) renderCanvasToolCursor(cursorPorts)
-  publishCanvasTilePreview({
+  renderCanvasTilePreview({
     drag,
     document,
     currentSession,
     currentActiveLayer,
     tilemapEditCreatesFirstTile,
     drawTilemapEditPreviewTiles,
-    queueTilesetTilePreview,
-    pendingTilesetTilePreview,
-    publishedTilesetPreviewRef
+    queueTilesetTilePreview
   })
   renderCanvasTileBrush({
     currentActiveLayer,
@@ -980,42 +971,22 @@ function renderFrame(frame: CanvasRenderContext, checkpoint: (stage: string) => 
     displayContext,
     statusGuideContext: separateHover ? guideContext : undefined,
     activeTheme,
-    inputRef,
-    currentSession,
-    publishedSelectionSizePreviewRef,
-    session,
     t,
-    drawSelectionOverlay,
-    brushPreviewDrawRef,
     canvasStatusBottomInset
   })
   checkpoint('overlays')
-  publishCanvasFramePreview({
-    activeDrag,
-    selectionPreviewOwner,
-    currentActiveLayer,
-    cloneSelectionQuad,
-    currentSession,
-    compositeCacheRef,
-    publishedCanvasPreviewRef,
-    session
-  })
   if (isWorkspaceResizing()) {
     recordWorkspaceResizeStage('main', performance.now() - drawStartedAt)
     recordWorkspaceResizeContext({ width: document.width, height: document.height, layers: document.layers.length, zoom: view.zoom })
   }
-  checkpoint('publish')
   const drawDuration = drawStartedAt ? performance.now() - drawStartedAt : 0
   performanceProbe?.recordDraw(drawDuration)
-  // Slow selection/composition must not consume the flash before it is visible.
-  if (paintedMoveLayerFlash && moveLayerClickFlashRef.current === paintedMoveLayerFlash && presentCanvasClickFlash(paintedMoveLayerFlash, performance.now())) {
-    const flash = paintedMoveLayerFlash
-    moveLayerClickFlashTimerRef.current = window.setTimeout(() => {
-      if (moveLayerClickFlashRef.current !== flash) return
-      moveLayerClickFlashRef.current = null
-      moveLayerClickFlashTimerRef.current = null
-      scheduleDraw()
-    }, flash.duration)
+  return () => {
+    if (paintedMoveLayerFlash) didPresentFlash(paintedMoveLayerFlash)
+    publishCanvasPointerStatus(inputRef.current, session, currentSession.shapeRatio, publishedSelectionSizePreviewRef)
+    publishCanvasTilePreview(document.id, pendingTilesetTilePreview.current, publishedTilesetPreviewRef)
+    publishCanvasFramePreview({ activeDrag, selectionPreviewOwner, currentActiveLayer, cloneSelectionQuad,
+      currentSession, compositeCacheRef, publishedCanvasPreviewRef, session })
   }
   } finally {
     if (frameStateSaved) context.restore()

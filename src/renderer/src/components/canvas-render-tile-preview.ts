@@ -104,16 +104,14 @@ export function createCanvasTilePreview({
   return { pendingTilesetTilePreview, queueTilesetTilePreview, drawTilemapEditPreviewTiles }
 }
 
-export function publishCanvasTilePreview({
+export function renderCanvasTilePreview({
   drag,
   document,
   currentSession,
   currentActiveLayer,
   tilemapEditCreatesFirstTile,
   drawTilemapEditPreviewTiles,
-  queueTilesetTilePreview,
-  pendingTilesetTilePreview,
-  publishedTilesetPreviewRef
+  queueTilesetTilePreview
 }: {
   drag: DragState | null
   document: import('@shared/types-document').SpriteDocument
@@ -122,13 +120,6 @@ export function publishCanvasTilePreview({
   tilemapEditCreatesFirstTile: (current?: import('@/store/workspace-types').DocumentSession) => boolean
   drawTilemapEditPreviewTiles: (previewTiles: ReadonlyMap<string, Uint8ClampedArray>) => boolean
   queueTilesetTilePreview: (tilesetId: string | undefined, tiles: ReadonlyMap<string, Uint8ClampedArray>) => void
-  pendingTilesetTilePreview: {
-    current: {
-      tilesetId: string
-      tiles: ReadonlyMap<string, Uint8ClampedArray>
-    } | null
-  }
-  publishedTilesetPreviewRef: React.RefObject<string | null>
 }) {
   const tilemapFloatingPreview =
     drag?.previewEdit ??
@@ -150,14 +141,18 @@ export function publishCanvasTilePreview({
     drawTilemapEditPreviewTiles(previewTiles)
     queueTilesetTilePreview(currentActiveLayer.tilemapTilesetId, previewTiles)
   }
-  const nextTilesetPreview = pendingTilesetTilePreview.current
+}
+
+export function publishCanvasTilePreview(documentId: string,
+  nextTilesetPreview: { tilesetId: string; tiles: ReadonlyMap<string, Uint8ClampedArray> } | null,
+  publishedTilesetPreviewRef: React.RefObject<string | null>): void {
   if (nextTilesetPreview) {
     const previousTilesetId = publishedTilesetPreviewRef.current
-    if (previousTilesetId && previousTilesetId !== nextTilesetPreview.tilesetId) clearTilesetTilePreview(document.id, previousTilesetId)
-    publishTilesetTilePreview({ documentId: document.id, ...nextTilesetPreview })
+    if (previousTilesetId && previousTilesetId !== nextTilesetPreview.tilesetId) clearTilesetTilePreview(documentId, previousTilesetId)
+    publishTilesetTilePreview({ documentId, ...nextTilesetPreview })
     publishedTilesetPreviewRef.current = nextTilesetPreview.tilesetId
   } else if (publishedTilesetPreviewRef.current) {
-    clearTilesetTilePreview(document.id, publishedTilesetPreviewRef.current)
+    clearTilesetTilePreview(documentId, publishedTilesetPreviewRef.current)
     publishedTilesetPreviewRef.current = null
   }
 }

@@ -35,6 +35,23 @@ it('assumes 60 Hz and makes minimal progress before any frame is observed', () =
   expect(budget.samplesPerMove(0.2)).toBe(41)
 })
 
+it('follows a display that changes rate, using recent frames rather than the oldest ones', () => {
+  const budget = calibrated(240)
+  expect(budget.samplesPerMove(0.05)).toBe(41)
+  // The window later runs at 60 Hz; the budget must grow within a few frames.
+  let now = 1000
+  for (let i = 0; i < 12; i++) { budget.observe(now); now += 1000 / 60 }
+  expect(budget.frameMs()).toBeCloseTo(1000 / 60)
+  expect(budget.samplesPerMove(0.05)).toBe(166)
+})
+
+it('shrinks the batch when the brush becomes more expensive mid-stroke', () => {
+  const budget = calibrated(240)
+  expect(budget.samplesPerMove(0.05)).toBe(41)
+  expect(budget.samplesPerMove(0.2)).toBe(10)
+  expect(budget.samplesPerMove(2)).toBe(1)
+})
+
 it('always makes progress for an expensive brush and caps a very cheap one', () => {
   expect(calibrated(240).samplesPerMove(50)).toBe(MIN_SAMPLES_PER_MOVE)
   expect(calibrated(240).samplesPerMove(0.0001)).toBe(MAX_SAMPLES_PER_MOVE)

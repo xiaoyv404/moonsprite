@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RgbaLayer } from '@shared/types-layer'
 import { createRasterStrokeWorkerEngine } from './raster-stroke-worker-engine'
 import { disposeRasterStrokeWorker, startAsyncRasterStroke } from './async-raster-stroke'
+import { configureRuntimeDiagnostics, resetRuntimeDiagnosticsForTests, runtimeDiagnosticSnapshot, setRuntimeDiagnosticCollection } from './runtime-diagnostics'
 import type { RasterStrokeConfig, RasterStrokeWorkerCommand, RasterStrokeWorkerReply, RasterStrokeWorkerRequest, RasterStrokeWorkerResponse } from './raster-stroke-worker-protocol'
 
 class WorkerPeer {
@@ -30,6 +31,8 @@ describe('raster stroke worker transport', () => {
   afterEach(() => {
     disposeRasterStrokeWorker('drawing')
     disposeRasterStrokeWorker('second')
+    resetRuntimeDiagnosticsForTests()
+    vi.restoreAllMocks()
     vi.useRealTimers()
     vi.unstubAllGlobals()
   })
@@ -174,6 +177,58 @@ describe('raster stroke worker transport', () => {
     expect(mask.buffer.byteLength).toBe(180)
     stroke.cancel()
     await expect(stroke.done).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('reports wall latency separately from the slowest publication when diagnostics are active', async () => {
+    configureRuntimeDiagnostics(() => {})
+    let now = 10
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const opts = options()
+    const stroke = startAsyncRasterStroke({ ...opts, onPatch: () => { now += 4 } }), peer = WorkerPeer.latest
+    stroke.append([{ x: 3, y: 3 }, { x: 4, y: 3 }])
+    now = 30
+    peer.send({ type: 'patch', points: onePoint(0), dirtyRect: { x: 0, y: 0, width: 1, height: 1 } })
+    now = 60
+    stroke.finish()
+    stroke.append([{ x: 9, y: 9 }])
+    now = 75
+    stroke.finish()
+    peer.send({ type: 'ready' })
+    peer.send({ type: 'ready' })
+    now = 90
+    peer.send({ type: 'finished' })
+    await stroke.done
+    expect(runtimeDiagnosticSnapshot()).toEqual([expect.objectContaining({ kind: 'operation-end', name: 'canvas.raster-stroke.worker.uniform', detail: {
+      documentId: 'drawing', layerId: 'layer', size: 20, inkMode: 'simple', outcome: 'ok', timing: 'async-wall',
+      sampleCount: 3, patchCount: 1, durationMs: 80, firstPatchMs: 20, maxPublicationMs: 4, releaseToDoneMs: 30
+    } })])
+  })
+
+  it.each(['error', 'canceled'])('reports a %s stroke before its first patch or pointer release', async outcome => {
+    configureRuntimeDiagnostics(() => {})
+    const stroke = startAsyncRasterStroke(options())
+    if (outcome === 'error') WorkerPeer.latest.onerror!({ message: 'worker failure' })
+    else stroke.cancel()
+    await expect(stroke.done).rejects.toThrow()
+    expect(runtimeDiagnosticSnapshot().at(-1)?.detail).toMatchObject({ outcome, sampleCount: 1, patchCount: 0,
+      firstPatchMs: null, releaseToDoneMs: null, maxPublicationMs: 0 })
+  })
+
+  it('skips diagnostic clocks when collection is inactive and honors disabling a running stroke', async () => {
+    const clock = vi.spyOn(performance, 'now')
+    const stroke = startAsyncRasterStroke(options())
+    stroke.finish()
+    WorkerPeer.latest.send({ type: 'ready' })
+    WorkerPeer.latest.send({ type: 'finished' })
+    await stroke.done
+    expect(clock).not.toHaveBeenCalled()
+    configureRuntimeDiagnostics(() => {})
+    const next = startAsyncRasterStroke(options())
+    setRuntimeDiagnosticCollection(false)
+    setRuntimeDiagnosticCollection(true)
+    next.cancel()
+    await expect(next.done).rejects.toThrow()
+    expect(runtimeDiagnosticSnapshot()).toEqual([])
   })
 
   it('preserves sample order with bounded batches and waits for all queued moves before finish', async () => {

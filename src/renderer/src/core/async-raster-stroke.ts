@@ -5,6 +5,7 @@ import {
   RASTER_STROKE_TILE_SIZE as tileSize, RASTER_STROKE_TILE_BATCH,
   type RasterStrokeConfig, type RasterStrokePoint, type RasterStrokeTile, type RasterStrokeWorkerRequest, type RasterStrokeWorkerCommand, type RasterStrokeWorkerReply
 } from './raster-stroke-worker-protocol'
+import { onRuntimeDiagnosticsDisabled, recordRuntimeDiagnostic, runtimeDiagnosticsActive } from './runtime-diagnostics'
 import { readSurfacePackedRegion } from './runtime-raster'
 import { acquireRasterStrokeWorker } from './async-raster-stroke-worker'
 export { disposeRasterStrokeWorker } from './async-raster-stroke-worker'
@@ -34,7 +35,52 @@ const moveBatchSize = 64
 /** The document command queue owns the layer from begin through commit/rollback.
  * The worker retains each requested tile, so a new tile always sees its pre-stroke
  * contents even while previous patches are visible on the main thread. */
-export function startAsyncRasterStroke({ documentId, config, selectionMask, point, layer, signal, onPatch }: StrokeOptions): AsyncRasterStroke {
+export function startAsyncRasterStroke(options: StrokeOptions): AsyncRasterStroke {
+  if (!runtimeDiagnosticsActive()) return startStroke(options)
+  const startedAt = performance.now()
+  const timing = { sampleCount: 1, patchCount: 0, firstPatchAt: null as number | null, maxPublicationMs: 0, releasedAt: null as number | null }
+  let enabled = true
+  const unregister = onRuntimeDiagnosticsDisabled(() => { enabled = false })
+  const report = (outcome: 'ok' | 'error' | 'canceled') => {
+    unregister()
+    if (!enabled || !runtimeDiagnosticsActive()) return
+    const now = performance.now()
+    recordRuntimeDiagnostic('operation-end', 'canvas.raster-stroke.worker.uniform', {
+      documentId: options.documentId, layerId: options.layer.id, inkMode: options.config.inkMode, size: options.config.size,
+      outcome, timing: 'async-wall', sampleCount: timing.sampleCount, patchCount: timing.patchCount,
+      durationMs: now - startedAt, firstPatchMs: timing.firstPatchAt === null ? null : timing.firstPatchAt - startedAt,
+      maxPublicationMs: timing.maxPublicationMs, releaseToDoneMs: timing.releasedAt === null ? null : now - timing.releasedAt
+    })
+  }
+  const failure = (error: unknown) => report(error instanceof DOMException && error.name === 'AbortError' ? 'canceled' : 'error')
+  try {
+    const stroke = startStroke({ ...options, onPatch(points, rect) {
+      if (!enabled) return options.onPatch(points, rect)
+      const start = performance.now()
+      timing.firstPatchAt ??= start
+      timing.patchCount++
+      try { options.onPatch(points, rect) } finally { timing.maxPublicationMs = Math.max(timing.maxPublicationMs, performance.now() - start) }
+    } })
+    // Completion runs after a reentrant cancellation inside onPatch, allowing
+    // the last synchronous publication measurement to be included.
+    let closed = false
+    void stroke.done.then(() => { closed = true; report('ok') }, error => { closed = true; failure(error) })
+    return {
+      done: stroke.done,
+      append(points) {
+        if (enabled && !closed && timing.releasedAt === null) timing.sampleCount += points.length
+        stroke.append(points)
+      },
+      finish() {
+        if (enabled && !closed) timing.releasedAt ??= performance.now()
+        return stroke.finish()
+      },
+      cancel: stroke.cancel
+    }
+  } catch (error) { failure(error); throw error }
+}
+
+function startStroke({ documentId, config, selectionMask, point, layer, signal, onPatch }: StrokeOptions): AsyncRasterStroke {
   if (signal.aborted) throw cancelled()
   if (typeof Worker === 'undefined') throw new Error('Web Workers are unavailable')
   const { width, height } = config

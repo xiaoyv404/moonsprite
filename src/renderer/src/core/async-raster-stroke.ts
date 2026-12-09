@@ -32,13 +32,25 @@ const cancelled = () => new DOMException('Raster stroke cancelled', 'AbortError'
 const invalidReply = () => new Error('Invalid raster stroke worker reply')
 const moveBatchSize = 64
 
+// Rounded, sorted summary of how far published ink trailed the input that produced it.
+export function summarizeInputLag(samples: number[]) {
+  if (!samples.length) return { inputLagSamples: 0, inputLagP50Ms: null, inputLagMaxMs: null }
+  const sorted = [...samples].sort((a, b) => a - b)
+  const round = (value: number) => Math.round(value * 10) / 10
+  return { inputLagSamples: samples.length, inputLagP50Ms: round(sorted[Math.floor(sorted.length / 2)]), inputLagMaxMs: round(sorted[sorted.length - 1]) }
+}
+
 /** The document command queue owns the layer from begin through commit/rollback.
  * The worker retains each requested tile, so a new tile always sees its pre-stroke
  * contents even while previous patches are visible on the main thread. */
 export function startAsyncRasterStroke(options: StrokeOptions): AsyncRasterStroke {
   if (!runtimeDiagnosticsActive()) return startStroke(options)
   const startedAt = performance.now()
-  const timing = { sampleCount: 1, patchCount: 0, firstPatchAt: null as number | null, maxPublicationMs: 0, releasedAt: null as number | null }
+  const timing = { sampleCount: 1, patchCount: 0, firstPatchAt: null as number | null, maxPublicationMs: 0, releasedAt: null as number | null,
+    heldMs: null as number | null, inputLagMs: [] as number[] }
+  // Patches arrive in input order, so each one pairs with the oldest unpaired batch.
+  // The difference is how far the visible ink trails the pointer sample that produced it.
+  const inputAt: number[] = []
   let enabled = true
   const unregister = onRuntimeDiagnosticsDisabled(() => { enabled = false })
   const report = (outcome: 'ok' | 'error' | 'canceled') => {
@@ -49,7 +61,9 @@ export function startAsyncRasterStroke(options: StrokeOptions): AsyncRasterStrok
       documentId: options.documentId, layerId: options.layer.id, inkMode: options.config.inkMode, size: options.config.size,
       outcome, timing: 'async-wall', sampleCount: timing.sampleCount, patchCount: timing.patchCount,
       durationMs: now - startedAt, firstPatchMs: timing.firstPatchAt === null ? null : timing.firstPatchAt - startedAt,
-      maxPublicationMs: timing.maxPublicationMs, releaseToDoneMs: timing.releasedAt === null ? null : now - timing.releasedAt
+      maxPublicationMs: timing.maxPublicationMs, releaseToDoneMs: timing.releasedAt === null ? null : now - timing.releasedAt,
+      // How long the pointer was held, and how far published ink trailed its input.
+      heldMs: timing.heldMs === null ? null : Math.round(timing.heldMs), ...summarizeInputLag(timing.inputLagMs)
     })
   }
   const failure = (error: unknown) => report(error instanceof DOMException && error.name === 'AbortError' ? 'canceled' : 'error')
@@ -59,6 +73,8 @@ export function startAsyncRasterStroke(options: StrokeOptions): AsyncRasterStrok
       const start = performance.now()
       timing.firstPatchAt ??= start
       timing.patchCount++
+      const input = inputAt.shift()
+      if (input !== undefined) timing.inputLagMs.push(start - input)
       try { options.onPatch(points, rect) } finally { timing.maxPublicationMs = Math.max(timing.maxPublicationMs, performance.now() - start) }
     } })
     // Completion runs after a reentrant cancellation inside onPatch, allowing
@@ -68,11 +84,11 @@ export function startAsyncRasterStroke(options: StrokeOptions): AsyncRasterStrok
     return {
       done: stroke.done,
       append(points) {
-        if (enabled && !closed && timing.releasedAt === null) timing.sampleCount += points.length
+        if (enabled && !closed && timing.releasedAt === null) { timing.sampleCount += points.length; inputAt.push(performance.now()) }
         stroke.append(points)
       },
       finish() {
-        if (enabled && !closed) timing.releasedAt ??= performance.now()
+        if (enabled && !closed && timing.releasedAt === null) { timing.releasedAt = performance.now(); timing.heldMs = timing.releasedAt - startedAt }
         return stroke.finish()
       },
       cancel: stroke.cancel

@@ -14,6 +14,7 @@ import { generalRasterSettings, layerGeometry, type GeneralStrokeMove, type Gene
 import { isReleasedCanvasReplay } from './canvas-replay-context'
 import { rememberPaintedDrag } from './canvas-recent-colors'
 import { StrokeFrameBudget } from './raster-stroke-frame-budget'
+import { summarizeInputLag } from '@/core/async-raster-stroke'
 
 export function canStartCanvasGeneralRasterWorker(session: DocumentSession, layer: RasterLayer): boolean {
   const doc = session.document
@@ -62,6 +63,9 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
   frameHandle = requestAnimationFrame(sampleFrames)
   const profile = runtimeDiagnosticsActive(), started = profile ? performance.now() : 0
   let patchCount = 0, samples = 1, maxPublicationMs = 0, releaseAt: number | undefined, firstPatchAt: number | undefined
+  // Input batch timestamps pair with published patches in arrival order.
+  const inputAt: number[] = [], inputLagMs: number[] = []
+  let heldMs: number | undefined
   const stroke: Gesture = {
     move(_previous, pointerType, pointerSamples, geometry) {
       if (!active || commit) return
@@ -70,7 +74,7 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
         points: geometry.documentPointsAt(sample.clientX, sample.clientY, continuous, true) })) })
       pump?.()
     },
-    finish(onComplete) { if (active && !commit) { if (profile) releaseAt = performance.now(); commit = onComplete; markRasterInputReleased(controller); pump?.() } },
+    finish(onComplete) { if (active && !commit) { if (profile) { releaseAt = performance.now(); heldMs = releaseAt - started } commit = onComplete; markRasterInputReleased(controller); pump?.() } },
     cancel() { if (active) { active = false; controller?.abort(); abort?.(); rollback?.(); unsubscribe() } }
   }
   gestures.set(drag, stroke)
@@ -141,6 +145,7 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
           moves.splice(0, nextMove); nextMove = 0
         }
         moveStartedAt = performance.now()
+        if (profile) inputAt.push(moveStartedAt)
         moveSamples = ready ? 0 : moves[nextMove - 1]?.samples.length ?? 0
       }
       else if (commit) { ready = false; post({ type: 'finish' }) }
@@ -170,7 +175,11 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
               if (!points.count || points.count > 4096 || points.count !== points.indices.length || points.count !== points.before.length || points.count !== points.after.length ||
                 rect.width > 64 || rect.height > 64) throw Error('Invalid general raster patch')
               const begin = profile ? performance.now() : 0
-              if (profile) { firstPatchAt ??= begin; patchCount++ }
+              if (profile) {
+                firstPatchAt ??= begin; patchCount++
+                const input = inputAt.shift()
+                if (input !== undefined) inputLagMs.push(begin - input)
+              }
               for (let y = Math.floor(rect.y / 64); y <= Math.floor((rect.y + rect.height - 1) / 64); y++) {
                 for (let x = Math.floor(rect.x / 64); x <= Math.floor((rect.x + rect.width - 1) / 64); x++) {
                   dirtyTiles.set(x + ',' + y, { x: x * 64, y: y * 64, width: Math.min(64, width - x * 64), height: Math.min(64, height - y * 64) })
@@ -230,7 +239,8 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
         documentId: id, layerId: layer.id, size: session.brushSize, inkMode: session.inkMode, timing: 'async-wall',
         outcome, sampleCount: samples, patchCount,
         firstPatchMs: firstPatchAt === undefined ? null : firstPatchAt - started, maxPublicationMs,
-        releaseToDoneMs: releaseAt === undefined ? null : performance.now() - releaseAt, durationMs: performance.now() - started })
+        releaseToDoneMs: releaseAt === undefined ? null : performance.now() - releaseAt, durationMs: performance.now() - started,
+        heldMs: heldMs === undefined ? null : Math.round(heldMs), ...summarizeInputLag(inputLagMs) })
       active = false; cancelAnimationFrame(frameHandle); unsubscribe(); signal.removeEventListener('abort', abort); pump = abort = rollback = undefined; moves.length = 0
       if (!retained) worker.terminate()
     }

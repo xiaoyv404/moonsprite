@@ -200,7 +200,9 @@ describe('raster stroke worker transport', () => {
     await stroke.done
     expect(runtimeDiagnosticSnapshot()).toEqual([expect.objectContaining({ kind: 'operation-end', name: 'canvas.raster-stroke.worker.uniform', detail: {
       documentId: 'drawing', layerId: 'layer', size: 20, inkMode: 'simple', outcome: 'ok', timing: 'async-wall',
-      sampleCount: 3, patchCount: 1, durationMs: 80, firstPatchMs: 20, maxPublicationMs: 4, releaseToDoneMs: 30
+      sampleCount: 3, patchCount: 1, durationMs: 80, firstPatchMs: 20, maxPublicationMs: 4, releaseToDoneMs: 30,
+      // Released 50 ms after the stroke began; the patch reached the main thread 20 ms after its input.
+      heldMs: 50, inputLagSamples: 1, inputLagP50Ms: 20, inputLagMaxMs: 20
     } })])
   })
 

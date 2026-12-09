@@ -17,7 +17,7 @@ import { tileRepeatRectSegments, wrapDocumentPointForTileRepeat } from './tilema
 import { applyInkColor, resolveInkStampColor } from './ink'
 import { brushPaintBaselineByEdit, brushOriginalValue, brushEditParent, isSplitBrushEdit, lastBrushStampForEdit, lastBrushStampByEdit, type SolidPointRecorder, solidPointRecorderByEdit, materializeSolidBrushPoints, brushCoverageByEdit, BRUSH_COVERAGE_CHUNK_BITS, BRUSH_COVERAGE_CHUNK_SIZE, BRUSH_COVERAGE_CHUNK_MASK } from './tools-pixel-edit-state'
 import { integerEllipseRowSpans, rotatedSquareRowSpans } from './tools-brush-spans'
-import { compositeSelectionPixelOver, ensureLayerCoversEditRect, insideSelection, paintLayerValue, BrushGradientSample, brushStampDimensions, BrushMaskPoint, defaultImageBrushSettings, wrappedIndex, imageBrushCoverageAt, imageBrushCoverage, brushTextureContains, interpolateBrushAngle } from './tools-pixel-edit'
+import { compositeSelectionPixelOver, ensureLayerCoversEditRect, prepareBrushEditIndex, insideSelection, paintLayerValue, BrushGradientSample, brushStampDimensions, BrushMaskPoint, defaultImageBrushSettings, wrappedIndex, imageBrushCoverageAt, imageBrushCoverage, brushTextureContains, interpolateBrushAngle } from './tools-pixel-edit'
 
 const compositeSelectionPixel = (document: SpriteDocument, layer: RasterLayer, index: number, value: number): number => (
   compositeSelectionPixelOver(document, layer, readLayerPacked(document, layer, index), value)
@@ -148,6 +148,7 @@ export function paintSquare(
   const radiusBefore = Math.floor(size / 2)
   const radiusAfter = size - radiusBefore - 1
   if (!ensureLayerCoversEditRect(document, layer, edit, { x: x - radiusBefore, y: y - radiusBefore, width: size, height: size })) return
+  prepareBrushEditIndex(document, layer, edit)
   for (let py = y - radiusBefore; py <= y + radiusAfter; py += 1) {
     for (let px = x - radiusBefore; px <= x + radiusAfter; px += 1) {
       if (!isInBounds(document.width, document.height, px, py)) continue
@@ -219,6 +220,7 @@ export function paintBrush(
   const stampY = y - beforeY
   const footprint = symmetricRect(document, { x: stampX, y: stampY, width: stamp.width, height: stamp.height }, symmetryAxes, symmetryCenter, tileRepeatMode)
   if (!ensureLayerCoversEditRect(document, layer, edit, footprint)) return
+  prepareBrushEditIndex(document, layer, edit)
   const symmetricSpans = hasSymmetry(symmetryAxes)
   const pivotX = symmetryCenter?.x ?? document.width / 2, pivotY = symmetryCenter?.y ?? document.height / 2
   // Uniform translucent stamps also share coverage across the stroke. Visit
@@ -281,7 +283,7 @@ export function paintBrush(
         if (selection?.mask && !insideSelection(selection, px, py)) continue
         const index = layerIndexAt(layer, px, py)
         if (index === null) continue
-        if (trackCoverage && !claimBrushCoverage(edit, uniformCoverageKey, index, uniformCoverage, lockAlphaSpans)) continue
+        if (trackCoverage && !claimBrushCoverage(edit, uniformCoverageKey, py * document.width + px, uniformCoverage, lockAlphaSpans)) continue
         let packedValue = solidValue
         if (packedValue === null) {
           if (lockAlphaSpans) {
@@ -391,7 +393,7 @@ export function paintBrush(
         if (current.r !== source.r || current.g !== source.g || current.b !== source.b || current.a !== source.a) continue
         const target = colorReplacement.target
         const coverageKey = `replace:${source.r},${source.g},${source.b},${source.a}:${target.r},${target.g},${target.b},${target.a}`
-        if (!claimBrushCoverage(edit, coverageKey, index, scaledCoverage)) continue
+        if (!claimBrushCoverage(edit, coverageKey, py * document.width + px, scaledCoverage)) continue
         const coverage = scaledCoverage / 255
         const replacement = scaledCoverage === 255 ? target : {
           r: Math.round(current.r + (target.r - current.r) * coverage),
@@ -428,7 +430,7 @@ export function paintBrush(
         // replacement would let a lower-pressure crossing erase the earlier
         // part of the same stroke.
         && !sourceOverGradient
-      if (!overwriteImageBrushPixel && !claimBrushCoverage(edit, paintCoverageKey, index, inkCoverage, coverageKey !== undefined || gradient !== undefined || inkMode === 'lock-alpha')) continue
+      if (!overwriteImageBrushPixel && !claimBrushCoverage(edit, paintCoverageKey, py * document.width + px, inkCoverage, coverageKey !== undefined || gradient !== undefined || inkMode === 'lock-alpha')) continue
       const stamped = resolveInkStampColor(inkMode, paintColor, offset.coverage, normalizedOpacityScale)
       if (inkMode !== 'simple') {
         // Aseprite's Lock Alpha reads from the stroke source image, not from

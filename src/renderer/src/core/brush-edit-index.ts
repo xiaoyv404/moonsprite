@@ -1,0 +1,99 @@
+import type { SpriteDocument } from '@shared/types-document'
+import type { RasterLayer } from '@shared/types-layer'
+
+/** Fixed coordinate frame spanning the initial bitmap and all reachable canvas
+ * pixels. Only touched pixels are stored, even for an off-canvas layer. */
+export class BrushEditIndex {
+  private readonly stride: number
+  private readonly left: number
+  private readonly top: number
+  private width = 0
+  private x = 0
+  private y = 0
+
+  constructor(document: SpriteDocument, layer: RasterLayer) {
+    this.left = Math.min(0, layer.offsetX)
+    this.top = Math.min(0, layer.offsetY)
+    this.stride = Math.max(document.width, layer.offsetX + layer.width) - this.left
+    this.update(layer)
+  }
+
+  update(layer: RasterLayer): void {
+    this.width = layer.width
+    this.x = layer.offsetX - this.left
+    this.y = layer.offsetY - this.top
+  }
+
+  key(index: number): number { return (this.y + Math.floor(index / this.width)) * this.stride + this.x + index % this.width }
+  index(key: number): number { return (Math.floor(key / this.stride) - this.y) * this.width + key % this.stride - this.x }
+}
+
+/** PixelEdit callers still see current local indices (including on iteration
+ * for commit/cancel); growing storage only updates the frame. */
+export class BrushEditMap extends Map<number, number> {
+  // Most brush writes are short horizontal spans. Cache a small page instead
+  // of hashing each individual pixel. Keep Map insertion order for callers.
+  private pages = new Map<number, Uint32Array>()
+  private last = -1
+  private page?: Uint32Array
+  private order: number[] = []
+  private deleted = 0
+  private lookup(key: number, create = false) {
+    const id = Math.floor(key / 256)
+    if (id !== this.last) { this.page = this.pages.get(id); this.last = id }
+    if (!this.page && create) { this.page = new Uint32Array(264); this.pages.set(id, this.page) }
+    return this.page
+  }
+  private value(key: number) {
+    const p = this.lookup(key), i = key & 255
+    return p && (p[256 + (i >> 5)] & (1 << (i & 31))) ? p[i] : undefined
+  }
+  constructor(readonly frame: BrushEditIndex, source: Map<number, number>) {
+    super()
+    for (const [index, value] of source) this.set(index, value)
+  }
+  override get size() { return this.order.length - this.deleted }
+  override get(index: number) { return this.value(this.frame.key(index)) }
+  override has(index: number) { return this.get(index) !== undefined }
+  override set(index: number, value: number) {
+    const key = this.frame.key(index), p = this.lookup(key, true)!, i = key & 255
+    const word = 256 + (i >> 5), mask = 1 << (i & 31)
+    if (!(p[word] & mask)) { this.order.push(key); p[word] |= mask }
+    p[i] = value
+    return this
+  }
+  override delete(index: number) {
+    const key = this.frame.key(index)
+    if (this.value(key) === undefined) return false
+    const i = key & 255
+    this.page![256 + (i >> 5)] &= ~(1 << (i & 31))
+    this.order[this.order.indexOf(key)] = -1; this.deleted++
+    return true
+  }
+  override clear() { this.pages.clear(); this.last = -1; this.page = undefined; this.order = []; this.deleted = 0 }
+  override *entries(): MapIterator<[number, number]> {
+    for (const key of this.order) if (key >= 0) yield [this.frame.index(key), this.value(key)!]
+  }
+  override *keys(): MapIterator<number> { for (const key of this.order) if (key >= 0) yield this.frame.index(key) }
+  override *values(): MapIterator<number> { for (const key of this.order) if (key >= 0) yield this.value(key)! }
+  override [Symbol.iterator]() { return this.entries() }
+  /** History needs spatial order, not insertion order. Walk occupied words
+   * and match the two pages once rather than doing a lookup for each value. */
+  visitPairs(after: BrushEditMap, visit: (index: number, before: number, next: number) => void) {
+    for (const [id, beforePage] of this.pages) {
+      const afterPage = after.pages.get(id)
+      for (let word = 0; word < 8; word++) {
+        let bits = beforePage[256 + word]
+        while (bits) {
+          const mask = bits & -bits, offset = word * 32 + 31 - Math.clz32(mask)
+          const before = beforePage[offset]
+          visit(this.frame.index(id * 256 + offset), before, afterPage && (afterPage[256 + word] & mask) ? afterPage[offset] : before)
+          bits &= ~mask
+        }
+      }
+    }
+  }
+  override forEach(callback: (value: number, key: number, map: Map<number, number>) => void, thisArg?: unknown) {
+    for (const key of this.order) if (key >= 0) callback.call(thisArg, this.value(key)!, this.frame.index(key), this)
+  }
+}

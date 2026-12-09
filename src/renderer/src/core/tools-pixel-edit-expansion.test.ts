@@ -1,12 +1,43 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createDocument, getActiveLayer, readLayerColorAt } from './document'
-import { beginPixelEdit, commitPixelEdit } from './history'
+import { beginPixelEdit, commitPixelEdit, revertPixelEdit } from './history'
+import { expandLayerToRect } from './document-model'
 import { paintBrush } from './tools-brush'
 import { ensureLayerCoversEditRect } from './tools-pixel-edit'
 
 const color = { r: 41, g: 121, b: 255, a: 128 }
 
 describe('cropped layer stroke expansion', () => {
+  it.each(['commit', 'cancel'])('keeps overlapping translucent stamps exact through left/top growth and %s', action => {
+    const make = (cropped: boolean) => {
+      const doc = createDocument('negative offset', 256, 256, 'rgba'), layer = getActiveLayer(doc)
+      if (cropped) Object.assign(layer, { offsetX: -8, offsetY: 148, width: 176, height: 32, pixels: new Uint8ClampedArray(176 * 32 * 4) })
+      return {doc,layer,edit:beginPixelEdit(layer.id)}
+    }
+    const a = make(true), b = make(false)
+    // First stamp is inside. Then grow above and to the right and revisit it.
+    for (const s of [a,b]) paintBrush(s.doc,s.layer,s.edit,150,163,21,color,'square')
+    const oldEntries = vi.spyOn(a.edit.before, Symbol.iterator)
+    for (const s of [a,b]) for (const [x,y] of [[178,132],[159,152],[150,163]]) paintBrush(s.doc,s.layer,s.edit,x,y,21,color,'square')
+    expect(oldEntries).not.toHaveBeenCalled()
+    oldEntries.mockRestore()
+    const snapshot = (s: typeof a) => {
+      const out = new Uint8ClampedArray(256*256*4)
+      for (let y=0;y<256;y++) for (let x=0;x<256;x++) out[(y*256+x)*4+3]=readLayerColorAt(s.doc,s.layer,x,y).a
+      return out
+    }
+    const painted = snapshot(b)
+    expect(snapshot(a).every((v,i)=>v===painted[i])).toBe(true)
+    if (action === 'cancel') revertPixelEdit(a.doc,a.edit)
+    else {
+      const entry = commitPixelEdit(a.doc,a.edit,'grow',true)!
+      expandLayerToRect(a.layer,-32,-16,256,256)
+      entry.undo(); expect(snapshot(a).some(Boolean)).toBe(false)
+      entry.redo(); expect(snapshot(a).every((v,i)=>v===painted[i])).toBe(true)
+      return
+    }
+    expect(snapshot(a).some(Boolean)).toBe(false)
+  })
   for (const format of ['rgba', 'indexed'] as const) {
     it(`amortizes continuous ${format} painting without changing pixels or history`, () => {
       const document = createDocument('cropped stroke', 1024, 256, format)

@@ -5,11 +5,12 @@ import type { SelectionMask, SelectionRect } from '@shared/types-selection'
 import type { SpriteDocument } from '@shared/types-document'
 import { expandLayerToRect, getLayerStorageOrigin, getPaletteEntry, isLayerMask, layerIndexAtStoragePoint, paletteColorIdForCanvas, readLayerColor, readLayerPacked } from './document-model'
 import { type PixelEdit } from './history'
-import { brushOriginalValue, relatedBrushEdit, brushCoverageByEdit, brushPaintBaselineByEdit, lastBrushStampByEdit, solidPointRecorderByEdit, BRUSH_COVERAGE_CHUNK_BITS, BRUSH_COVERAGE_CHUNK_SIZE, BRUSH_COVERAGE_CHUNK_MASK } from './tools-pixel-edit-state'
+import { brushOriginalValue, relatedBrushEdit, brushPaintBaselineByEdit, lastBrushStampByEdit, solidPointRecorderByEdit } from './tools-pixel-edit-state'
 export { brushCoverageByEdit, brushPaintBaselineByEdit, lastBrushStampByEdit, solidPointRecorderByEdit, BRUSH_COVERAGE_CHUNK_BITS, BRUSH_COVERAGE_CHUNK_SIZE, BRUSH_COVERAGE_CHUNK_MASK, type SolidPointRecorder } from './tools-pixel-edit-state'
 import { blendOver, clampByte, packColor, unpackColor } from './raster'
 import { selectionContains } from './selection'
 import { proceduralBrushCoverageAt } from './brushes'
+import { BrushEditIndex, BrushEditMap } from './brush-edit-index'
 
 
 export const paintLayerValue = (
@@ -94,6 +95,7 @@ export const EDIT_EXPANSION_PADDING = 64
 const remapPixelEditAfterLayerExpansion = (layer: RasterLayer, edit: PixelEdit, oldWidth: number, oldOrigin: { x: number; y: number }): void => {
   const remap = (index: number): number | null => layerIndexAtStoragePoint(layer, index % oldWidth + oldOrigin.x, Math.floor(index / oldWidth) + oldOrigin.y)
   const remapValues = (values: Map<number, number>): void => {
+    if (values instanceof BrushEditMap) { values.frame.update(layer); return }
     const entries = [...values]
     values.clear()
     for (const [index, value] of entries) {
@@ -105,28 +107,11 @@ const remapPixelEditAfterLayerExpansion = (layer: RasterLayer, edit: PixelEdit, 
   remapValues(edit.after)
   const paintBaseline = brushPaintBaselineByEdit.get(edit)
   if (paintBaseline) remapValues(paintBaseline)
-  const coverageByKey = brushCoverageByEdit.get(edit)
-  if (coverageByKey) for (const coverage of coverageByKey.values()) {
-    const remapped = new Map<number, number>()
-    for (const [chunkIndex, chunk] of coverage.chunks) for (let offset = 0; offset < chunk.length; offset += 1) {
-      const stored = chunk[offset]
-      if (stored === 0) continue
-      const nextIndex = remap((chunkIndex << BRUSH_COVERAGE_CHUNK_BITS) + offset)
-      if (nextIndex !== null) remapped.set(nextIndex, stored)
-    }
-    coverage.chunks.clear()
-    for (const [index, stored] of remapped) {
-      const chunkIndex = index >> BRUSH_COVERAGE_CHUNK_BITS
-      let chunk = coverage.chunks.get(chunkIndex)
-      if (!chunk) { chunk = new Uint16Array(BRUSH_COVERAGE_CHUNK_SIZE); coverage.chunks.set(chunkIndex, chunk) }
-      chunk[index & BRUSH_COVERAGE_CHUNK_MASK] = stored
-    }
-  }
   lastBrushStampByEdit.delete(edit)
   solidPointRecorderByEdit.delete(edit)
 }
 
-export const ensureLayerCoversEditRect = (document: SpriteDocument, layer: RasterLayer, edit: PixelEdit, rect: SelectionRect, padding = EDIT_EXPANSION_PADDING): boolean => {
+export const ensureLayerCoversEditRect = (document: SpriteDocument, layer: RasterLayer, edit: PixelEdit, rect: SelectionRect, padding?: number): boolean => {
   const left = Math.max(0, Math.floor(rect.x))
   const top = Math.max(0, Math.floor(rect.y))
   const right = Math.min(document.width, Math.ceil(rect.x + rect.width))
@@ -139,13 +124,31 @@ export const ensureLayerCoversEditRect = (document: SpriteDocument, layer: Raste
   // Padding is spare capacity, not required coverage. Testing the padded
   // footprint would copy the entire bitmap and remap stroke history again
   // at every advancing stamp, even while the brush still fits in storage.
-  if (!expandLayerToRect(layer, Math.max(0, left - padding), Math.max(0, top - padding), Math.min(document.width, right + padding), Math.min(document.height, bottom + padding))) return false
+  const large = padding === undefined && layer.width * layer.height >= 1024 * 1024
+  // Directional reserve for large layers, budgeting four million spare pixels per axis.
+  const padX = large ? Math.min(1024, Math.ceil(layer.width / 8), Math.floor(4194304 / Math.max(layer.height, bottom - top))) : padding ?? EDIT_EXPANSION_PADDING
+  const padY = large ? Math.min(1024, Math.ceil(layer.height / 8), Math.floor(4194304 / Math.max(layer.width, right - left))) : padding ?? EDIT_EXPANSION_PADDING
+  const reserved = expandLayerToRect(layer,
+    Math.max(0, left - (!large || left < layer.offsetX ? padX : 0)), Math.max(0, top - (!large || top < layer.offsetY ? padY : 0)),
+    Math.min(document.width, right + (!large || right > layer.offsetX + layer.width ? padX : 0)), Math.min(document.height, bottom + (!large || bottom > layer.offsetY + layer.height ? padY : 0)))
+  if (!reserved && !expandLayerToRect(layer, left, top, right, bottom)) return false
   remapPixelEditAfterLayerExpansion(layer, edit, oldWidth, oldOrigin)
   // Either half of a perfect-pixel stroke may grow storage. Both histories and
   // coverage maps must use the new stride/origin before repaint, undo or cancel.
   const related = relatedBrushEdit(edit)
   if (related) remapPixelEditAfterLayerExpansion(layer, related, oldWidth, oldOrigin)
   return true
+}
+
+/** Install before the first stamp, not halfway through a long stroke. */
+export const prepareBrushEditIndex = (document: SpriteDocument, layer: RasterLayer, edit: PixelEdit): void => {
+  if (edit.before instanceof BrushEditMap ||
+      layer.offsetX <= 0 && layer.offsetY <= 0 && layer.offsetX + layer.width >= document.width && layer.offsetY + layer.height >= document.height) return
+  const frame = new BrushEditIndex(document, layer)
+  edit.before = new BrushEditMap(frame, edit.before)
+  edit.after = new BrushEditMap(frame, edit.after)
+  const baseline = brushPaintBaselineByEdit.get(edit)
+  if (baseline) brushPaintBaselineByEdit.set(edit, new BrushEditMap(frame, baseline))
 }
 
 export const clampSelection = (document: SpriteDocument, selection: SelectionRect): SelectionRect | null => {

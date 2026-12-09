@@ -609,7 +609,23 @@ export function commitPixelEdit(document: SpriteDocument, edit: PixelEdit, label
   let after = new Uint32Array(capacity)
   const storageOrigin = getLayerStorageOrigin(layer)
   let count = 0
-  if (!brushPatch) for (const [index, beforeValue] of edit.before) {
+  if (!brushPatch && edit.before instanceof BrushEditMap && edit.after instanceof BrushEditMap && edit.before.frame === edit.after.frame) {
+    // Long diagonals rarely qualify for a rectangular patch. The two maps
+    // already share a paged index: pair their occupied spans directly rather
+    // than allocating iterator tuples and hashing the same pixels again.
+    edit.before.visitPairRuns(edit.after, (index, oldPage, newPage, offset, length) => {
+      let x = index % layer.width, y = Math.floor(index / layer.width)
+      for (let i = offset; i < offset + length; i++) {
+        if (oldPage[i] !== newPage[i]) {
+          xs[count] = x + storageOrigin.x
+          ys[count] = y + storageOrigin.y
+          before[count] = oldPage[i]
+          after[count++] = newPage[i]
+        }
+        if (++x === layer.width) { x = 0; y++ }
+      }
+    })
+  } else if (!brushPatch) for (const [index, beforeValue] of edit.before) {
     const afterValue = edit.after.get(index) ?? beforeValue
     if (afterValue === beforeValue) continue
     xs[count] = index % layer.width + storageOrigin.x

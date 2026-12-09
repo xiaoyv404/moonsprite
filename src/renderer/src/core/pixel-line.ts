@@ -68,3 +68,89 @@ export function balancedStairLinePoints(from: PixelLinePoint, to: PixelLinePoint
 
   return reverse ? points.reverse() : points
 }
+
+export const forEachRasterLinePoint = (
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  visit: (x: number, y: number) => void
+): void => {
+  let x = from.x
+  let y = from.y
+  const dx = Math.abs(to.x - from.x)
+  const dy = Math.abs(to.y - from.y)
+  const stepX = from.x < to.x ? 1 : -1
+  const stepY = from.y < to.y ? 1 : -1
+  let error = dx - dy
+  while (true) {
+    visit(x, y)
+    if (x === to.x && y === to.y) break
+    const doubled = error * 2
+    if (doubled > -dy) { error -= dy; x += stepX }
+    if (doubled < dx) { error += dx; y += stepY }
+  }
+}
+
+export const rasterLinePoints = (from: { x: number; y: number }, to: { x: number; y: number }): Array<{ x: number; y: number }> => {
+  const points: Array<{ x: number; y: number }> = []
+  forEachRasterLinePoint(from, to, (x, y) => points.push({ x, y }))
+  return points
+}
+
+/** Aseprite's continuous line rasterizer, including its tie-breaking rules. */
+export const continuousLinePoints = (from: { x: number; y: number }, to: { x: number; y: number }): Array<{ x: number; y: number }> => {
+  const points: Array<{ x: number; y: number }> = []
+  let x = from.x
+  let y = from.y
+  const dx = Math.abs(to.x - x)
+  const sx = x < to.x ? 1 : -1
+  const dy = -Math.abs(to.y - y)
+  const sy = y < to.y ? 1 : -1
+  let error = dx + dy
+
+  for (;;) {
+    points.push({ x, y })
+    const doubled = 2 * error
+    if (doubled >= dy) {
+      if (x === to.x) break
+      error += dy
+      x += sx
+    }
+    if (doubled <= dx) {
+      if (y === to.y) break
+      error += dx
+      y += sy
+    }
+  }
+  return points
+}
+
+/** Aseprite's line-brush variant, which emits the intermediate diagonal step. */
+export const continuousLinePointsWithFixForLineBrush = (from: { x: number; y: number }, to: { x: number; y: number }): Array<{ x: number; y: number }> => {
+  const points: Array<{ x: number; y: number }> = []
+  let x = from.x
+  let y = from.y
+  const dx = Math.abs(to.x - x)
+  const sx = x < to.x ? 1 : -1
+  const dy = -Math.abs(to.y - y)
+  const sy = y < to.y ? 1 : -1
+  let error = dx + dy
+
+  for (;;) {
+    let xChanged = false
+    points.push({ x, y })
+    const doubled = 2 * error
+    if (doubled >= dy) {
+      if (x === to.x) break
+      error += dy
+      x += sx
+      xChanged = true
+    }
+    if (doubled <= dx) {
+      if (y === to.y) break
+      error += dx
+      if (xChanged) points.push({ x, y })
+      y += sy
+    }
+  }
+  return points
+}

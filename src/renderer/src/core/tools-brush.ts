@@ -8,16 +8,16 @@ import { getPaletteEntry, layerIndexAt, markLayerContentChanged, normalizeLayerP
 import { withPackedRasterPointEdit } from './raster-packed-edit'
 import { preparePixelEdit, recordPixel, type PixelEdit } from './history'
 import { isInBounds, packColor, unpackColor } from './raster'
-import { continuousLinePoints, continuousLinePointsWithFixForLineBrush, rasterLinePoints } from './selection'
+import { continuousLinePoints } from './pixel-line'
 import { proceduralBrushCoverageAt } from './brushes'
-import { balancedStairLinePoints } from './pixel-line'
+import { forEachBrushLineStamp } from './brush-line-stamps'
 import { hasSymmetry, symmetryPoints, symmetricSpanPainter, type SymmetryAxes, type SymmetryCenter } from './symmetry'
-import { brushDitherContains, gradientColorForAmount, interpolateRgbaColor } from './gradient-color'
+import { brushDitherContains, gradientColorForAmount } from './gradient-color'
 import { tileRepeatRectSegments, wrapDocumentPointForTileRepeat } from './tilemap'
 import { applyInkColor, resolveInkStampColor } from './ink'
 import { brushPaintBaselineByEdit, brushOriginalValue, brushEditParent, isSplitBrushEdit, lastBrushStampForEdit, lastBrushStampByEdit, type SolidPointRecorder, solidPointRecorderByEdit, materializeSolidBrushPoints, brushCoverageByEdit, BRUSH_COVERAGE_CHUNK_BITS, BRUSH_COVERAGE_CHUNK_SIZE, BRUSH_COVERAGE_CHUNK_MASK } from './tools-pixel-edit-state'
 import { integerEllipseRowSpans, rotatedSquareRowSpans } from './tools-brush-spans'
-import { compositeSelectionPixelOver, ensureLayerCoversEditRect, prepareBrushEditIndex, insideSelection, paintLayerValue, BrushGradientSample, brushStampDimensions, BrushMaskPoint, defaultImageBrushSettings, wrappedIndex, imageBrushCoverageAt, imageBrushCoverage, brushTextureContains, interpolateBrushAngle } from './tools-pixel-edit'
+import { compositeSelectionPixelOver, ensureLayerCoversEditRect, prepareBrushEditIndex, insideSelection, paintLayerValue, BrushGradientSample, brushStampDimensions, BrushMaskPoint, defaultImageBrushSettings, wrappedIndex, imageBrushCoverageAt, imageBrushCoverage, brushTextureContains } from './tools-pixel-edit'
 
 const compositeSelectionPixel = (document: SpriteDocument, layer: RasterLayer, index: number, value: number): number => (
   compositeSelectionPixelOver(document, layer, readLayerPacked(document, layer, index), value)
@@ -853,48 +853,10 @@ export function paintLine(
   optimizedRotation = true,
   inkMode: InkMode = 'simple'
 ): void {
-  const dynamicValue = (from: number | undefined, to: number | undefined, fallback: number, progress: number): number => {
-    const start = Number.isFinite(from) ? from! : fallback
-    const end = Number.isFinite(to) ? to! : fallback
-    return start + (end - start) * progress
-  }
-  const paintPoint = (pointX: number, pointY: number, progress: number): void => {
-    const pointSize = Math.max(1, Math.round(dynamicValue(dynamics?.fromSize, dynamics?.toSize, size, progress)))
-    const opacityScale = dynamicValue(dynamics?.fromOpacityScale, dynamics?.toOpacityScale, 1, progress)
-    const angle = interpolateBrushAngle(dynamics?.fromAngle ?? 0, dynamics?.toAngle ?? 0, progress)
-    const pointColor = dynamics?.fromColor || dynamics?.toColor
-      ? interpolateRgbaColor(dynamics.fromColor ?? dynamics.toColor ?? color, dynamics.toColor ?? dynamics.fromColor ?? color, progress)
-      : color
-    const gradient = dynamics?.gradient
-      ? {
-          startColor: dynamics.gradient.startColor,
-          endColor: dynamics.gradient.endColor,
-          gradientAmount: dynamicValue(dynamics.gradient.fromAmount, dynamics.gradient.toAmount, 0, progress),
-          dither: dynamics.gradient.dither
-        }
-      : undefined
-    paintBrush(document, layer, edit, pointX, pointY, pointSize, pointColor, shape, selection, texture, textureScale, imageBrush, imageBrushSettings, proceduralAntialiasStrength, brushPaintMode, patternOrigin, symmetryAxes, symmetryCenter, colorReplacement, opacityScale, dynamics?.coverageKey, dynamics?.overrideImageBrushColor, gradient, tileRepeatMode, brushDither, angle, optimizedRotation, inkMode, dynamics?.damage)
-  }
   const maximumSize = Math.max(1, Math.round(Math.max(size, dynamics?.fromSize ?? size, dynamics?.toSize ?? size)))
   const maximumAngle = Math.max(Math.abs(dynamics?.fromAngle ?? 0), Math.abs(dynamics?.toAngle ?? 0))
   const maximumGeometryAngle = !imageBrush && (maximumSize <= 1 || shape === 'round') ? 0 : maximumAngle
-  const lineBrushStartAngle = Number.isFinite(dynamics?.fromAngle) ? dynamics!.fromAngle! : 0
-  const lineBrushEndAngle = Number.isFinite(dynamics?.toAngle) ? dynamics!.toAngle! : lineBrushStartAngle
-  // A rotated line stamp is only one pixel wide. Sampling a conventional
-  // raster line can skip the cardinal bridge between diagonal centers, which
-  // leaves pinholes in the painted stroke. Match the smooth brush's
-  // continuous one-pixel sampling for every rotated line brush instead of
-  // trying to predict the risky travel direction.
-  const lineBrushNeedsContinuousCoverage = shape === 'line' && maximumSize > 1 && (
-    Math.abs(lineBrushStartAngle % 180) >= 0.0001 ||
-    Math.abs(lineBrushEndAngle % 180) >= 0.0001
-  )
-  const points = lineBrushNeedsContinuousCoverage
-    ? continuousLinePointsWithFixForLineBrush({ x: fromX, y: fromY }, { x: toX, y: toY })
-    : lineAlgorithm === 'balanced'
-      ? balancedStairLinePoints({ x: fromX, y: fromY }, { x: toX, y: toY })
-      : rasterLinePoints({ x: fromX, y: fromY }, { x: toX, y: toY })
-  if (points.length === 0) return
+
   const maximumStamp = brushStampDimensions(maximumSize, imageBrush, maximumGeometryAngle, shape)
   const maximumAnchor = brushStampAnchor(maximumSize, imageBrush, maximumGeometryAngle, shape)
   const lineLeft = Math.min(fromX, toX) - maximumAnchor.x
@@ -903,24 +865,9 @@ export function paintLine(
   const lineBottom = Math.max(fromY, toY) - maximumAnchor.y + maximumStamp.height
   const footprint = symmetricRect(document, { x: lineLeft, y: lineTop, width: lineRight - lineLeft, height: lineBottom - lineTop }, symmetryAxes, symmetryCenter, tileRepeatMode)
   if (!ensureLayerCoversEditRect(document, layer, edit, footprint)) return
-  let stepsSinceStamp = 0
-  let lastStampedSize: number | null = null
-  for (let index = 0; index < points.length; index += 1) {
-    const progress = points.length <= 1 ? 1 : index / (points.length - 1)
-    const pointSize = Math.max(1, Math.round(dynamicValue(dynamics?.fromSize, dynamics?.toSize, size, progress)))
-    const pointAngle = interpolateBrushAngle(dynamics?.fromAngle ?? 0, dynamics?.toAngle ?? 0, progress)
-    const geometryAngle = pointSize <= 1 || !imageBrush && shape === 'round' ? 0 : pointAngle
-    const stamp = brushStampDimensions(pointSize, imageBrush, geometryAngle, shape)
-    const stampSpacing = shape === 'line' ? 1 : Math.max(1, Math.floor(Math.max(stamp.width, stamp.height) / 16))
-    if (index > 0) stepsSinceStamp += 1
-    const sizeChanged = lastStampedSize !== null && pointSize !== lastStampedSize
-    const mustPaint = index === 0 || index === points.length - 1 || sizeChanged || stepsSinceStamp >= stampSpacing
-    if (!mustPaint) continue
-    const point = points[index]
-    paintPoint(point.x, point.y, progress)
-    stepsSinceStamp = 0
-    lastStampedSize = pointSize
-  }
+  forEachBrushLineStamp({ from: { x: fromX, y: fromY }, to: { x: toX, y: toY }, size, color, shape, imageBrush, algorithm: lineAlgorithm, dynamics }, stamp => {
+    paintBrush(document, layer, edit, stamp.x, stamp.y, stamp.size, stamp.color, shape, selection, texture, textureScale, imageBrush, imageBrushSettings, proceduralAntialiasStrength, brushPaintMode, patternOrigin, symmetryAxes, symmetryCenter, colorReplacement, stamp.opacityScale, dynamics?.coverageKey, dynamics?.overrideImageBrushColor, stamp.gradient, tileRepeatMode, brushDither, stamp.angle, optimizedRotation, inkMode, dynamics?.damage)
+  })
 }
 
 export function paintBrushPath(

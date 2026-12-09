@@ -10,20 +10,21 @@ import type { SelectionRect } from '@shared/types-selection'
 
 afterEach(() => useWorkspace.setState({sessions: [], activeId: null}))
 
-it('keeps all live 256px round-pencil writes visible across coalesced turns without refreshing the whole tip', () => {
+it.each(['simple', 'lock-alpha'] as const)('keeps all live 256px %s writes visible across coalesced turns without refreshing the whole tip', inkMode => {
   const document = createDocument('round drag', 512, 512, 'rgba')
   useWorkspace.getState().addSession(document)
   const session = useWorkspace.getState().sessions[0], layer = document.layers[0]
-  Object.assign(session, { tool: 'pencil', brushSize: 256, brushShape: 'round', perfectPixels: false, brushImage: null })
+  Object.assign(session, { tool: 'pencil', inkMode, brushSize: 256, brushShape: 'round', perfectPixels: false, brushImage: null })
+  if (inkMode === 'lock-alpha') layer.pixels.fill(128)
   const edit = beginPixelEdit(layer.id), start = { x: 240, y: 240 }
   const drag: CanvasDragState = { kind: 'draw', edit, start, last: start, color: { r: 255, g: 0, b: 0, a: 255 } }
-  const visible = new Uint8Array(512 * 512)
+  const words = new Uint32Array(layer.pixels.buffer, layer.pixels.byteOffset, 512 * 512), visible = words.slice(), before = words.slice()
   function move(samples: number[][]) {
     let area = 0
     const refresh = (r: SelectionRect) => {
       area += r.width * r.height
       for (let y = r.y; y < r.y + r.height; y++) for (let x = r.x; x < r.x + r.width; x++)
-        visible[y * 512 + x] = layer.pixels[((y - layer.offsetY) * layer.width + x - layer.offsetX) * 4 + 3] ?? 0
+        visible[y * 512 + x] = words[(y - layer.offsetY) * layer.width + x - layer.offsetX]
     }
     const requestDraw = vi.fn()
     processRasterStrokeMove({ session, drag, previousPoint: drag.last, pointerType: 'mouse', preferences: loadEditorPreferences(),
@@ -32,8 +33,7 @@ it('keeps all live 256px round-pencil writes visible across coalesced turns with
     { rect: refresh, strokeSegment: vi.fn(), all: vi.fn(), requestDraw })
     expect(requestDraw).toHaveBeenCalledOnce()
     for (let y = 0; y < layer.height; y++) for (let x = 0; x < layer.width; x++) {
-      const alpha = layer.pixels[(y * layer.width + x) * 4 + 3]
-      if (visible[(y + layer.offsetY) * 512 + x + layer.offsetX] !== alpha) throw Error(`missed write at ${x},${y}`)
+      if (visible[(y + layer.offsetY) * 512 + x + layer.offsetX] !== words[y * layer.width + x]) throw Error(`missed write at ${x},${y}`)
     }
     return area
   }
@@ -42,9 +42,9 @@ it('keeps all live 256px round-pencil writes visible across coalesced turns with
   expect(area).toBeGreaterThan(0)
   expect(area).toBeLessThan(256 * 256 / 4)
   move([[245, 242], [242, 248], [240, 246]])
-  expect(visible[248 * 512 + 240]).toBe(255)
+  expect(visible[248 * 512 + 240] & 255).toBe(255)
   useWorkspace.getState().commitPixelEdit(edit, 'round stroke'); useWorkspace.getState().undo()
-  expect(document.layers[0].pixels.some(Boolean)).toBe(false)
+  expect(words.every((word, i) => word === before[i])).toBe(true)
 })
 
 it('paints the final coalesced sample, invalidates local regions and preserves one undo edit', () => {

@@ -57,9 +57,9 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
 
   const repeatMode = session.view.tileRepeatMode ?? 'off'
   const batchSimpleStrokeInvalidation = repeatMode === 'off' && !hasSymmetry(session.symmetryAxes)
-  const damage = session.tool === 'pencil' && session.brushShape === 'round' && session.brushSize >= 64 &&
+  const damage = session.tool === 'pencil' && (session.brushShape === 'round' || session.brushShape === 'square') && session.brushSize >= 64 &&
     batchSimpleStrokeInvalidation && !session.perfectPixels && !drag.isoAlignedStroke && !activeBrushImage && activeBrushTexture === 'solid' &&
-    session.inkMode === 'simple' && !activeBrushDither?.enabled && !drag.colorReplacement ? new RoundStrokeDamage(session.brushSize) : undefined
+    (session.inkMode === 'simple' || session.inkMode === 'lock-alpha') && !activeBrushDither?.enabled && !drag.colorReplacement ? new RoundStrokeDamage(session.brushSize) : undefined
   let batchedStrokeInvalidation: SelectionRect | null = null
   const batchedFineInvalidations: SelectionRect[] = []
   const queueStrokeInvalidation = (from: Point, to: Point, size: number, angle: number): void => {

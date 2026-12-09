@@ -85,6 +85,13 @@ it.each(['pencil', 'eraser'] as const)('keeps solid %s hover and drawing on the 
   const { result } = renderHook(() => useCanvasBrushOverlay(ports))
   result.current.brushPreviewCanvasRef.current = canvas
   expect(result.current.brushPreviewOverlaySupported(session)).toBe(true)
+  if (tool === 'pencil') {
+    session.inkMode = 'lock-alpha'
+    expect(result.current.brushPreviewOverlaySupported(session)).toBe(false) // filled cursor needs the underlying pixel
+    Object.assign(ports, { brushPreviewMode: 'edge' })
+    expect(result.current.brushPreviewOverlaySupported(session)).toBe(true)
+    Object.assign(ports, { brushPreviewMode: 'full-edge' }); session.inkMode = 'simple'
+  }
   input.shiftLinePreview = true
   expect(result.current.brushPreviewOverlaySupported(session)).toBe(false)
   input.shiftLinePreview = false

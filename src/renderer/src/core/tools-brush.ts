@@ -223,17 +223,18 @@ export function paintBrush(
   const pivotX = symmetryCenter?.x ?? document.width / 2, pivotY = symmetryCenter?.y ?? document.height / 2
   // Uniform translucent stamps also share coverage across the stroke. Visit
   // only newly covered spans; keep blended values on the original-pixel path.
-  const solidStampKey = inkMode === 'simple' && tileRepeatMode === 'off' && (Math.abs(geometryAngle % 360) < 0.0001 || shape === 'square') && !imageBrush && texture === 'solid' && !brushDither?.enabled && !colorReplacement && !gradient && !coverageKey && (color.a === 0 || color.a === 255 || proceduralAntialiasStrength === 0)
-    ? `${shape}:${stamp.width}x${stamp.height}:${geometryAngle}:${color.a === 0 ? 'erase' : packColor(color)}:${normalizedOpacityScale}:${symmetricSpans ? `${symmetryAxes?.horizontal}:${symmetryAxes?.vertical}:${symmetryAxes?.diagonalDown}:${symmetryAxes?.diagonalUp}:${symmetryAxes?.rotational}:${pivotX}:${pivotY}` : ''}`
+  const lockAlphaSpans = inkMode === 'lock-alpha' && layer.format === 'rgba' && !isSplitBrushEdit(edit)
+  const solidStampKey = (inkMode === 'simple' || lockAlphaSpans) && tileRepeatMode === 'off' && (Math.abs(geometryAngle % 360) < 0.0001 || shape === 'square') && !imageBrush && texture === 'solid' && !brushDither?.enabled && !colorReplacement && !gradient && coverageKey === undefined && (color.a === 0 || color.a === 255 || proceduralAntialiasStrength === 0)
+    ? `${inkMode}:${shape}:${size}:${stamp.width}x${stamp.height}:${geometryAngle}:${optimizedRotation}:${color.a === 0 ? 'erase' : packColor(color)}:${normalizedOpacityScale}:${symmetricSpans ? `${symmetryAxes?.horizontal}:${symmetryAxes?.vertical}:${symmetryAxes?.diagonalDown}:${symmetryAxes?.diagonalUp}:${symmetryAxes?.rotational}:${pivotX}:${pivotY}` : ''}`
     : null
-  const solidPackedValue = solidStampKey && (color.a === 0 || color.a === 255) && Math.round(255 * normalizedOpacityScale) === 255
+  const solidPackedValue = solidStampKey && !lockAlphaSpans && (color.a === 0 || color.a === 255) && Math.round(255 * normalizedOpacityScale) === 255
     ? normalizeLayerPackedValue(document, layer, color.a === 0
       ? 0
       : layer.format === 'rgba'
         ? packColor(color)
         : paletteColorIdForCanvas(document, color))
     : null
-  const uniformCoverageKey = color.a === 0 ? 'simple:erase' : `simple:paint:${color.r},${color.g},${color.b},${color.a}`
+  const uniformCoverageKey = color.a === 0 ? `${inkMode}:erase` : `${inkMode}:paint:${color.r},${color.g},${color.b},${color.a}`
   if (edit.points && (solidPackedValue === null || size < 64 || isSplitBrushEdit(edit))) materializeSolidBrushPoints(edit, null)
   const solidPointRecorder = solidPackedValue !== null ? solidPointRecorderFor(document, layer, edit, solidPackedValue, size, uniformCoverageKey) : null
   let occupancy: Uint8Array | null = null
@@ -254,7 +255,7 @@ export function paintBrush(
     const solidValue = solidPackedValue
     const trackCoverage = isSplitBrushEdit(edit) || solidValue === null || Boolean(selection) || Math.abs(geometryAngle % 360) >= 0.0001 || brushCoverageByEdit.has(edit)
     const uniformCoverage = Math.round(255 * normalizedOpacityScale)
-    const stampedColor = resolveInkStampColor('simple', color, 255, normalizedOpacityScale)
+    const stampedColor = resolveInkStampColor(inkMode, color, 255, normalizedOpacityScale)
     const rowSpanAt = (localY: number): SolidBrushPreviewRowSpan | undefined => {
       if (shape === 'line') {
         const span = rowSpans[0]
@@ -280,10 +281,16 @@ export function paintBrush(
         if (selection?.mask && !insideSelection(selection, px, py)) continue
         const index = layerIndexAt(layer, px, py)
         if (index === null) continue
-        if (trackCoverage && !claimBrushCoverage(edit, uniformCoverageKey, index, uniformCoverage)) continue
+        if (trackCoverage && !claimBrushCoverage(edit, uniformCoverageKey, index, uniformCoverage, lockAlphaSpans)) continue
         let packedValue = solidValue
         if (packedValue === null) {
-          if (color.a === 0) {
+          if (lockAlphaSpans) {
+            // A later color can revisit equal coverage. Resolve against the stroke
+            // baseline (never the already blended destination), like the mask writer.
+            const original = brushOriginalValue(edit, index) ?? raster.read(index)
+            if ((original >>> 24) === 0 || stampedColor.a === 0) continue
+            packedValue = packColor(applyInkColor('lock-alpha', unpackColor(original), stampedColor)!)
+          } else if (color.a === 0) {
             const base = layerColorBeforeEdit(document, layer, edit, index)
             const erased = { ...base, a: Math.round(base.a * (1 - uniformCoverage / 255)) }
             packedValue = layer.format === 'rgba' ? packColor(erased) : erased.a === 0 ? 0 : paletteColorIdForCanvas(document, erased)

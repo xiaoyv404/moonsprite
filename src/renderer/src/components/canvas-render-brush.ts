@@ -224,7 +224,10 @@ export function renderCanvasBrush({
     // Full-edge keeps an outline during a stroke. It uses the same exact
     // row-span geometry as the hover cursor, so drawing does not fall back
     // to the per-pixel Map/Set preview path.
-    const fastSolidPreview = Boolean(!compositeFilledPreview && solidPreviewSpans && (brushPreviewMode === 'edge' || directFullPreview || drawPreviewOutline))
+    const exactInkFill = !drawing && currentSession.tool === 'pencil' && previewBrushSize <= 64 && (
+      (currentSession.inkMode === 'lock-alpha' && (brushPreviewMode === 'full' || brushPreviewMode === 'full-edge')) ||
+      (document.groups.length > 0 && compositeFilledPreview && brushPreviewMode === 'full'))
+    const fastSolidPreview = Boolean(solidPreviewSpans && (exactInkFill || (!compositeFilledPreview && (brushPreviewMode === 'edge' || directFullPreview || drawPreviewOutline))))
 
     // A drawing pencil in `full` mode has no cursor overlay by design. The
     // old path still built the complete mask/maps/set every frame before
@@ -239,7 +242,24 @@ export function renderCanvasBrush({
         right: brushPoint.x - beforeX + span.right
       }))
 
-      if (directFullPreview) {
+      if (exactInkFill) {
+        // A locked-alpha fill replaces the underlying pixel, even on a single
+        // layer. Stream clipped rows through the same compositor as the commit preview.
+        const signature = `rows:${document.id}:${currentSession.revision}:${currentSession.contentRevision}:${currentActiveLayer.id}:${currentSession.inkMode}:${currentSession.primaryColor.r},${currentSession.primaryColor.g},${currentSession.primaryColor.b},${currentSession.primaryColor.a}:${currentSession.brushOpacity}`
+        let cache = brushPreviewCompositeCacheRef.current
+        if (!cache || cache.signature !== signature || cache.colors.size > 65536) {
+          brushPreviewCompositeCacheRef.current = cache = { signature, colors: new Map() }
+        }
+        const colors = cache.colors
+        fillPreviewPixelRects(solidCompositePreviewRects(rowBounds, document.width, document.height, (x, y) => {
+          const key = y * document.width + x
+          const cached = colors.get(key)
+          if (cached) return cached
+          const color = previewColorAt(x, y, false, 255, currentSession.primaryColor)
+          colors.set(key, color)
+          return color
+        }, previewPixelRect))
+      } else if (directFullPreview) {
         const displayColor = resolveLayerCanvasColor(document, currentActiveLayer, currentSession.primaryColor)
         const previewColor = { ...displayColor, a: Math.round(displayColor.a * brushOpacityScale(1, currentSession.brushOpacity)) }
         context.fillStyle = `rgb(${previewColor.r} ${previewColor.g} ${previewColor.b} / ${previewColor.a / 255})`
@@ -300,30 +320,6 @@ export function renderCanvasBrush({
         }
         outline.stroke(context, undefined, brushEdgeColor)
       }
-    } else if (!drawing && document.groups.length > 0 && previewBrushSize <= 64 && solidPreviewSpans && compositeFilledPreview && brushPreviewMode === 'full' && currentSession.tool === 'pencil') {
-      // Grouped/styled layers still use the exact replacement compositor.
-      // Solid geometry needs neither string-keyed masks nor repeat mappings.
-      const signature = `${document.id}:${currentSession.revision}:${currentActiveLayer.id}:${currentSession.inkMode}:${currentSession.primaryColor.r},${currentSession.primaryColor.g},${currentSession.primaryColor.b},${currentSession.primaryColor.a}:${currentSession.brushOpacity}`
-      let cache = brushPreviewCompositeCacheRef.current
-      if (!cache || cache.signature !== signature) {
-        cache = { signature, colors: new Map() }
-        brushPreviewCompositeCacheRef.current = cache
-      }
-      const colors = cache.colors
-      fillPreviewPixelRects(solidCompositePreviewRects(
-        solidPreviewSpans.map(span => ({ y: brushPoint.y - beforeY + span.y, left: brushPoint.x - beforeX + span.left, right: brushPoint.x - beforeX + span.right })),
-        document.width, document.height,
-        (x, y) => {
-          const key = y * document.width + x
-          let color = colors.get(key)
-          if (!color) {
-            color = previewColorAt(x, y, false, 255, currentSession.primaryColor)
-            colors.set(key, color)
-          }
-          return color
-        },
-        previewPixelRect
-      ))
     } else if (!drawing && previewBrushSize > 64 && !previewBrushImage) {
       // Keep large idle brush previews responsive. Building the complete mask
       // and sampling every covered pixel is much more expensive than the
@@ -424,7 +420,7 @@ export function renderCanvasBrush({
         : null
       brushPreviewStackCacheRef.current = stackCache
       const cacheSignature = cacheableSolidHover
-        ? `${document.id}:${currentSession.contentRevision}:${currentActiveLayer.id}:${currentSession.inkMode}:${currentSession.primaryColor.r},${currentSession.primaryColor.g},${currentSession.primaryColor.b},${currentSession.primaryColor.a}:${currentSession.brushShape}:${previewBrushAngle}`
+        ? `${document.id}:${currentSession.contentRevision}:${currentActiveLayer.id}:${currentSession.inkMode}:${currentSession.primaryColor.r},${currentSession.primaryColor.g},${currentSession.primaryColor.b},${currentSession.primaryColor.a}:${currentSession.brushOpacity}:${currentSession.brushShape}:${previewBrushAngle}`
         : ''
       let previewColorCache = brushPreviewCompositeCacheRef.current
       if (cacheableSolidHover && (!previewColorCache || previewColorCache.signature !== cacheSignature)) {
@@ -443,7 +439,7 @@ export function renderCanvasBrush({
           const lower = { r: stackCache.lower[offset], g: stackCache.lower[offset + 1], b: stackCache.lower[offset + 2], a: stackCache.lower[offset + 3] }
           const upper = { r: stackCache.upper[offset], g: stackCache.upper[offset + 1], b: stackCache.upper[offset + 2], a: stackCache.upper[offset + 3] }
           const activeLayerColor = readLayerColorAt(document, currentActiveLayer, pixelX, pixelY)
-          const stampedColor = resolveInkStampColor(currentSession.inkMode, currentSession.primaryColor)
+          const stampedColor = resolveInkStampColor(currentSession.inkMode, currentSession.primaryColor, 255, brushOpacityScale(1, currentSession.brushOpacity))
           const replacement = applyInkColor(currentSession.inkMode, activeLayerColor, stampedColor) ?? activeLayerColor
           const resolvedReplacement = resolveLayerCanvasColor(document, currentActiveLayer, replacement)
           const composited = blendOver(blendOver(lower, resolvedReplacement), upper)

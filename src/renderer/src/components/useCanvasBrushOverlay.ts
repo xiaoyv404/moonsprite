@@ -130,7 +130,7 @@ export function useCanvasBrushOverlay(ports: Ports) {
     if ((layer.kind === 'tilemap' && currentSession.tilemapMode === 'paint')
       || (layer.kind === 'free-tile' && currentSession.freeTileMode === 'paint')) return false
     if (ports.brushPreviewMode === 'none' || !['pencil', 'eraser', 'line'].includes(currentSession.tool)
-      || (currentSession.tool !== 'eraser' && currentSession.inkMode !== 'simple')) return false
+      || (currentSession.tool !== 'eraser' && currentSession.inkMode !== 'simple' && ports.brushPreviewMode !== 'edge')) return false
     if (currentSession.tool === 'line' && ports.brushPreviewMode === 'full') return false
     const drag = ports.inputRef.current.drag
     if ((drag && (drag.kind !== 'draw' || !ports.drawingBrushPreviewEnabled)) || !ports.inputRef.current.pointer.visible || ports.inputRef.current.sampling || ports.inputRef.current.spaceHeld)

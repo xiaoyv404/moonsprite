@@ -13,6 +13,7 @@ import type { StrokeGeometry } from './canvas-raster-stroke-diagnostics'
 import { generalRasterSettings, layerGeometry, type GeneralStrokeMove, type GeneralStrokeReply, type GeneralStrokeRequest } from './canvas-general-raster-worker-protocol'
 import { isReleasedCanvasReplay } from './canvas-replay-context'
 import { rememberPaintedDrag } from './canvas-recent-colors'
+import { StrokeFrameBudget } from './raster-stroke-frame-budget'
 
 export function canStartCanvasGeneralRasterWorker(session: DocumentSession, layer: RasterLayer): boolean {
   const doc = session.document
@@ -21,9 +22,6 @@ export function canStartCanvasGeneralRasterWorker(session: DocumentSession, laye
     && !session.activeLayerMaskId && !session.animationPlaying && !session.pendingPaste && !session.freeTransformActive
     && doc.activeLayerId === layer.id && doc.layers.includes(layer) && !isLayerEffectivelyLocked(doc, layer) && isLayerEffectivelyVisible(doc, layer)
 }
-// Matches the tile-based worker's move batch. Keeps latency bounded when input piles up.
-const maxSamplesPerMove = 64
-
 interface Gesture {
   move(previous: CanvasPoint, pointerType: string, samples: readonly PointerClientPoint[], geometry: StrokeGeometry): void
   finish(commit: () => void): void
@@ -56,6 +54,12 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
   let rollback: (() => void) | undefined, abort: (() => void) | undefined, pump: (() => void) | undefined
   const moves: GeneralStrokeMove[] = []
   let nextMove = 0
+  // Size each move from the frames this display is actually achieving and the
+  // time the worker recently needed per sample, instead of a fixed count.
+  const budget = new StrokeFrameBudget()
+  let frameHandle = 0, moveStartedAt = 0, moveSamples = 0, msPerSample = 0
+  const sampleFrames = (now: number) => { budget.observe(now); if (active) frameHandle = requestAnimationFrame(sampleFrames) }
+  frameHandle = requestAnimationFrame(sampleFrames)
   const profile = runtimeDiagnosticsActive(), started = profile ? performance.now() : 0
   let patchCount = 0, samples = 1, maxPublicationMs = 0, releaseAt: number | undefined, firstPatchAt: number | undefined
   const stroke: Gesture = {
@@ -122,13 +126,13 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
       if (!ready || !active) return
       if (nextMove < moves.length) {
         ready = false
-        // Bound one message to a fixed number of samples. After a stalled frame a
-        // single event can carry hundreds of coalesced points; painting them all
-        // before replying would hold back every patch in that batch.
+        // After a stalled frame one event can carry hundreds of coalesced points.
+        // Send only what fits the current frame budget so the reply arrives soon.
+        const limit = budget.samplesPerMove(msPerSample)
         const move = moves[nextMove]
-        if (move.samples.length > maxSamplesPerMove) {
-          moves[nextMove] = { pointerType: move.pointerType, samples: move.samples.slice(maxSamplesPerMove) }
-          post({ type: 'move', move: { pointerType: move.pointerType, samples: move.samples.slice(0, maxSamplesPerMove) } })
+        if (move.samples.length > limit) {
+          moves[nextMove] = { pointerType: move.pointerType, samples: move.samples.slice(limit) }
+          post({ type: 'move', move: { pointerType: move.pointerType, samples: move.samples.slice(0, limit) } })
         } else {
           nextMove++
           post({ type: 'move', move })
@@ -136,6 +140,8 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
         if (nextMove === moves.length || (nextMove >= 1024 && nextMove * 2 >= moves.length)) {
           moves.splice(0, nextMove); nextMove = 0
         }
+        moveStartedAt = performance.now()
+        moveSamples = ready ? 0 : moves[nextMove - 1]?.samples.length ?? 0
       }
       else if (commit) { ready = false; post({ type: 'finish' }) }
     }
@@ -180,6 +186,13 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
           }
           case 'slice': break
           case 'ready':
+            // Learn the real cost of the batch that just finished. An exponentially
+            // weighted estimate follows brush size and ink changes mid-stroke.
+            if (moveStartedAt && moveSamples) {
+              const perSample = (performance.now() - moveStartedAt) / moveSamples
+              msPerSample = msPerSample ? msPerSample * 0.7 + perSample * 0.3 : perSample
+              moveStartedAt = 0
+            }
             ready = true; pump?.(); break
         }
       } catch (error) { reject(error) }
@@ -218,7 +231,7 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
         outcome, sampleCount: samples, patchCount,
         firstPatchMs: firstPatchAt === undefined ? null : firstPatchAt - started, maxPublicationMs,
         releaseToDoneMs: releaseAt === undefined ? null : performance.now() - releaseAt, durationMs: performance.now() - started })
-      active = false; unsubscribe(); signal.removeEventListener('abort', abort); pump = abort = rollback = undefined; moves.length = 0
+      active = false; cancelAnimationFrame(frameHandle); unsubscribe(); signal.removeEventListener('abort', abort); pump = abort = rollback = undefined; moves.length = 0
       if (!retained) worker.terminate()
     }
   }, error => { active = false; unsubscribe(); moves.length = 0; useWorkspace.getState().setMessage(error instanceof Error ? error.message : String(error)) })

@@ -4,8 +4,9 @@ import { recordRuntimeDiagnostic } from '../core/runtime-diagnostics'
 import type { RasterLayer } from '@shared/types-layer'
 import type { SelectionMask } from '@shared/types-selection'
 import { isLayerEffectivelyLocked } from '@/core/document-model'
-import { createCompositePointSampler } from '@/core/document-composite'
-import { applyGradient, gradientRegionSelection, type GradientGeometryOptions } from '@/core/gradient'
+import { captureGradientContext, gradientContextMatches } from '@/store/pending-gradient-session'
+import { backgroundGradientFor, gradientInvalidated, startGradientBackground } from './canvas-gradient-background'
+import { applyGradient, type GradientGeometryOptions } from '@/core/gradient'
 import { DEFAULT_GRID_SETTINGS, snapPointToGrid } from '@/core/grid'
 import { hasOtherCanvasToolGesture } from '@/core/canvas-tool-gesture-lock'
 import { useWorkspace, type DocumentSession } from '@/store/workspace'
@@ -86,12 +87,17 @@ export function createFillCanvasInput(ports: Ports) {
           gradientSourceButton: event.button === 2 ? 2 : 0,
           gradientEndColor: event.button === 2 ? session.primaryColor : session.secondaryColor,
           gradientStops: gradientStopsForButton(event.button),
-          gradientPaintRegion: gradientRegionSelection(session.document, editableLayer, fillPoint, session.gradientTolerance, session.gradientContiguous, {
-            sourceColorAt: session.fillReference === 'visible-layers' ? createCompositePointSampler(session.document) : undefined,
-            connectivity: session.fillConnectivity
-          }),
           ...tilemapEditDragState
         }
+        const target = captureGradientContext(session)
+        const drag = inputRef.current.drag
+        const validTarget = () => {
+          const state = useWorkspace.getState()
+          const current = state.sessions.find(item => item.document.id === target.document.id)
+          return Boolean(current && gradientContextMatches(target, current)
+            && (inputRef.current.drag !== drag || state.activeId === target.document.id))
+        }
+        startGradientBackground(drag, session.document, editableLayer, fillPoint, session, ports.scheduleDraw, validTarget)
         draw()
         return true
       }
@@ -148,6 +154,13 @@ export function createFillCanvasInput(ports: Ports) {
       let rasterMs = 0,
         historyMs = 0
       const moved = drag.start.x !== drag.last.x || drag.start.y !== drag.last.y
+      const background = backgroundGradientFor(drag)
+      if (gradientInvalidated(drag) || (background && (!background.checkTarget() || state.activeId !== session.document.id))) {
+        background?.finish(false)
+        draw()
+        return true
+      }
+      background?.finish(moved)
       const sourceEdit = freeTileSourceEditForDrag(drag)
       if (sourceEdit) {
         if (moved) {

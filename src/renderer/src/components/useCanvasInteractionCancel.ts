@@ -1,3 +1,4 @@
+import { backgroundGradientFor } from './canvas-gradient-background'
 import { cancelPendingSolidFills } from '@/core/pending-solid-fill'
 import { registerCanvasKeyboard } from './canvas-keyboard-router'
 import { useEffect } from 'react'
@@ -44,6 +45,7 @@ interface Ports {
 export function useCanvasInteractionCancel(ports: Ports) {
   const cancelActiveCanvasInteraction = (): void => {
     const owner = ports.inputRef.current
+    if (owner.drag) backgroundGradientFor(owner.drag)?.finish(false)
     if (owner.drag?.fillController) owner.drag.fillController.abort()
     else cancelPendingSolidFills(ports.session.document.id, owner)
     ports.magicGestureRef.current?.cancel()
@@ -154,7 +156,11 @@ export function useCanvasInteractionCancel(ports: Ports) {
     }
     const owner = ports.inputRef.current
     const unregister = registerCanvasKeyboard({ isActive: () => useWorkspace.getState().activeId === ports.session.document.id, keyDown: prepareGradientConfirmation })
-    return () => { unregister(); cancelPendingSolidFills(ports.session.document.id, owner) }
+    return () => {
+      unregister()
+      if (owner.drag) backgroundGradientFor(owner.drag)?.finish(false)
+      cancelPendingSolidFills(ports.session.document.id, owner)
+    }
     // The capture phase updates floating preview ownership before App handles Escape.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ports.session.document.id])

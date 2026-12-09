@@ -49,6 +49,10 @@ function summarize(label, canvasSize, samples) {
   const longTasks = samples.longTasks.filter((duration) => Number.isFinite(duration) && duration > 0)
   const draws = samples.draws.filter((duration) => Number.isFinite(duration) && duration >= 0)
   const inputs = samples.inputs.map((sample) => sample.duration).filter((duration) => Number.isFinite(duration) && duration >= 0)
+  const inputByKind = Object.fromEntries([...new Set(samples.inputs.map(sample => sample.kind))].map(kind => {
+    const durations = samples.inputs.filter(sample => sample.kind === kind).map(sample => sample.duration)
+    return [kind, { count: durations.length, p95: percentile(durations, 0.95), longest: Math.max(...durations) }]
+  }))
   const rootReactCommits = samples.reactCommits.filter((sample) => sample.region === 'MoonSprite').map((sample) => sample.duration).filter((duration) => Number.isFinite(duration) && duration >= 0)
   const reactByRegion = Object.fromEntries([...new Set(samples.reactCommits.map((sample) => sample.region))].map((region) => {
     const durations = samples.reactCommits.filter((sample) => sample.region === region).map((sample) => sample.duration)
@@ -81,6 +85,7 @@ function summarize(label, canvasSize, samples) {
     drawP99: percentile(draws, 0.99),
     longestDraw: Math.max(0, ...draws),
     inputCount: inputs.length,
+    inputByKind,
     inputP95: percentile(inputs, 0.95),
     inputP99: percentile(inputs, 0.99),
     longestInput: Math.max(0, ...inputs),
@@ -584,6 +589,8 @@ async function benchmarkScenarioPage(page, size, scenario) {
         await page.waitForTimeout(12)
       }
       await page.mouse.up({ button: 'left' })
+      if (await page.locator('.gradient-confirm-bar').isVisible()) await page.keyboard.press('Enter')
+      await page.waitForFunction(() => (window.__moonSpriteCanvasProbe?.operationCount?.('gradient.commit') ?? 0) > 0, undefined, { timeout: 15_000 })
     }))
   }
 

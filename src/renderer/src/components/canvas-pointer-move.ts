@@ -80,7 +80,7 @@ interface Ports {
 }
 
 export function createCanvasPointerMove(ports: Ports) {
-  return (event: React.PointerEvent<HTMLCanvasElement>): void => {
+  return (event: React.PointerEvent<HTMLCanvasElement>) => {
     const {
       inputRef,
       navigationInput,
@@ -128,13 +128,13 @@ export function createCanvasPointerMove(ports: Ports) {
     // to a space or middle-button pan (especially with a high-rate primary
     // mouse stream).
     const navigationDrag = inputRef.current.drag
-    if (navigationDrag?.kind === 'pan' && navigationDrag.startPan && navigationDrag.startClient && navigationInput.movePan({ navigationDrag, event })) return
+    if (navigationDrag?.kind === 'pan' && navigationDrag.startPan && navigationDrag.startClient && navigationInput.movePan({ navigationDrag, event })) return 'pan'
     const session = liveInputSession()
     const navigationShortcutActive =
       session.animationPlaying || event.ctrlKey || event.metaKey || inputRef.current.spaceHeld || isCanvasViewNavigationTool(session.tool)
     if (canvasColorSamplingIntentActive() && !canvasColorSamplingActiveFor(canvasRef.current) && !inputRef.current.drag && !navigationShortcutActive) {
       event.currentTarget.style.cursor = canvasCursors.eyedropper
-      return
+      return 'sampling-intent'
     }
     const brushInputs = activeBrushInputsForTool(session.tool, session.fillKind ?? 'bucket', session.brushImage, session.brushTexture)
     const activeBrushImage = brushInputs.imageBrush
@@ -170,7 +170,7 @@ export function createCanvasPointerMove(ports: Ports) {
       updateRotationIndicator(liveViewRef.current.rotation, false)
       inputRef.current.sampling = true
       event.currentTarget.style.cursor = canvasCursors.eyedropper
-      return
+      return 'routed-color-sampling'
     }
     const currentInteractionSession = useWorkspace.getState().sessions.find((item) => item.document.id === session.document.id) ?? session
     const freeTransformActive = currentInteractionSession.freeTransformActive === true
@@ -183,7 +183,7 @@ export function createCanvasPointerMove(ports: Ports) {
     if (liveGroupSelectionActive && !liveGroupToolAllowed && !isCanvasViewNavigationDrag(activeDrag)) {
       event.currentTarget.style.cursor = canvasCursors.unavailable
       event.preventDefault()
-      return
+      return 'group-tool-blocked'
     }
     if (freeTransformActive) {
       // A mode change can race with a pointer gesture that was started before
@@ -200,10 +200,10 @@ export function createCanvasPointerMove(ports: Ports) {
         cancelActiveCanvasInteraction()
         if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
         updateCursor(event)
-        return
+        return 'cancel-stale-drag'
       }
     }
-    if (moveSymmetry({ event, session })) return
+    if (moveSymmetry({ event, session })) return 'symmetry'
 
     autoPanSelection({ event })
 
@@ -255,32 +255,36 @@ export function createCanvasPointerMove(ports: Ports) {
       event.currentTarget.style.cursor = canvasToolCursor('pencil', session.primaryColor)
       if (brushPreviewOverlaySupported(session)) scheduleBrushPreviewOverlay()
       else scheduleDraw()
-      return
+      return 'modifier-brush-size'
     }
     if (!modifierSizing) { flushCanvasBrushSize(inputRef.current); inputRef.current.modifierBrushSize = null }
     if (!point) {
       // Preview coordinates may leave the image; paint gestures still use only `point`.
       const previewPoint = localContinuousPointAt(event.clientX, event.clientY)
-      if (!previewPoint) return
+      if (!previewPoint) return 'outside-no-point'
       inputRef.current.updatePointer({ point: previewPoint, clientX: event.clientX, clientY: event.clientY, ctrlKey: event.ctrlKey, altKey: event.altKey })
       if (!inputRef.current.drag) ports.scheduleHoverStatus()
       if (brushPreviewOverlaySupported(session)) scheduleBrushPreviewOverlay()
       else if (session.tool === 'pencil' || session.tool === 'eraser' || session.tool === 'line') scheduleDraw()
-      return
+      return 'outside-preview'
     }
     const drag = inputRef.current.drag
-    if (moveQuickSampling({ drag, session, event })) return
+    if (moveQuickSampling({ drag, session, event })) return 'quick-sampling'
     if (!drag) {
       if (brushPreviewOverlaySupported(session)) {
         ports.scheduleHoverStatus()
         scheduleBrushPreviewOverlay()
+        return 'hover-brush-preview'
       } else if (event.buttons === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey &&
         !inputRef.current.spaceHeld && !inputRef.current.sampling && !session.animationPlaying && !freeTransformActive &&
         !session.selection && !session.pendingPaste && !session.canvasResizePreview &&
         (session.tool === 'hand' || session.tool === 'zoom' || session.tool === 'rotate' || session.tool === 'text' ||
-          (session.tool === 'move' && session.moveKind === 'move'))) ports.scheduleHoverStatus()
-      else scheduleDraw()
-      return
+          (session.tool === 'move' && session.moveKind === 'move'))) {
+        ports.scheduleHoverStatus()
+        return 'hover-status'
+      }
+      scheduleDraw()
+      return 'hover-redraw'
     }
     const state = useWorkspace.getState()
     const previousPoint = drag.last
@@ -293,36 +297,36 @@ export function createCanvasPointerMove(ports: Ports) {
         Math.round(delta / 4)
       queueCanvasBrushSize(inputRef.current, session, nextSize, event.currentTarget)
       event.currentTarget.style.cursor = canvasCursors.ewResize
-      return
+      return 'brush-size'
     }
-    if (drag.kind === 'move-selection-pivot' && drag.selectionPivotStart && selectionInput.movePivot({ drag, event })) return
-    if (drag.kind === 'gradient' && fillInput.moveGradient({ drag, event, session, point })) return
+    if (drag.kind === 'move-selection-pivot' && drag.selectionPivotStart && selectionInput.movePivot({ drag, event })) return 'move-selection-pivot'
+    if (drag.kind === 'gradient' && fillInput.moveGradient({ drag, event, session, point })) return 'gradient'
     // Liquify uses continuous document coordinates in its own branch below.
     // Do not overwrite its previous point with the integer-snapped `point`.
     if (drag.kind !== 'liquify' && drag.kind !== 'smooth' && drag.kind !== 'selection-brush') drag.last = point
-    if (drag.kind === 'smooth' && drag.edit && drag.smoothStroke && strokeInput.moveSmooth({ drag, session, point })) return
-    if (drag.kind === 'selection-brush' && selectionInput.moveBrush({ drag, session, point, event })) return
-    if (drag.kind === 'sample-color' && samplingInput.moveSample({ drag, point, session, state, event })) return
-    if (drag.kind === 'zoom-drag' && drag.startClient && navigationInput.moveZoom({ drag, session, event })) return
+    if (drag.kind === 'smooth' && drag.edit && drag.smoothStroke && strokeInput.moveSmooth({ drag, session, point })) return 'smooth'
+    if (drag.kind === 'selection-brush' && selectionInput.moveBrush({ drag, session, point, event })) return 'selection-brush'
+    if (drag.kind === 'sample-color' && samplingInput.moveSample({ drag, point, session, state, event })) return 'sample-color'
+    if (drag.kind === 'zoom-drag' && drag.startClient && navigationInput.moveZoom({ drag, session, event })) return 'zoom-drag'
     if (
       drag.kind === 'rotate-view' &&
       drag.startAngle !== undefined &&
       drag.startRotation !== undefined &&
       navigationInput.moveRotation({ drag, event, state })
     )
-      return
-    if (drag.kind === 'canvas-resize' && drag.canvasPreview && drag.canvasEdge && boundsInput.moveBoundsResize({ drag, point })) return
-    if (drag.kind === 'canvas-move' && drag.canvasPreview && boundsInput.moveBounds({ drag, point, event })) return
+      return 'rotate-view'
+    if (drag.kind === 'canvas-resize' && drag.canvasPreview && drag.canvasEdge && boundsInput.moveBoundsResize({ drag, point })) return 'canvas-resize'
+    if (drag.kind === 'canvas-move' && drag.canvasPreview && boundsInput.moveBounds({ drag, point, event })) return 'canvas-move'
     if (
       drag.kind === 'free-tile-instance-move' &&
       drag.freeTilePlacementEdit &&
       drag.freeTileInstanceId &&
       freeTileInput.moveInstance({ drag, session, point, event, state })
     )
-      return
-    if (drag.kind === 'move-layer' && drag.layerId && drag.layerOffset && layerMoveInput.moveLayer({ drag, point, event, state, session })) return
+      return 'free-tile-instance-move'
+    if (drag.kind === 'move-layer' && drag.layerId && drag.layerOffset && layerMoveInput.moveLayer({ drag, point, event, state, session })) return 'move-layer'
     // Marquee geometry only needs the latest position, never pressure history.
-    if (drag.kind === 'marquee' && selectionInput.moveMarquee({ drag, event, repeatedMarquee, point })) return
+    if (drag.kind === 'marquee' && selectionInput.moveMarquee({ drag, event, repeatedMarquee, point })) return 'marquee'
     const pointerSamples = coalescedPointerClientPoints(event.nativeEvent).map((sample) => {
       const adapted = pressureAdapterRef.current.adapt({
         pointerId: event.pointerId,
@@ -339,7 +343,7 @@ export function createCanvasPointerMove(ports: Ports) {
       }
     })
     if (drag.kind === 'free-tile-draw' && drag.freeTilePlacementEdit && freeTileInput.moveFreeTileDraw({ drag, session, previousPoint, pointerSamples, state }))
-      return
+      return 'free-tile-draw'
     if (
       drag.kind === 'free-tile-edit' &&
       drag.edit &&
@@ -365,30 +369,30 @@ export function createCanvasPointerMove(ports: Ports) {
         state
       })
     )
-      return
-    if (drag.kind === 'tile-draw' && drag.tilemapEdit && drag.tilemapCellIndex !== undefined && tileInput.moveTile({ drag, session, pointerSamples })) return
+      return 'free-tile-edit'
+    if (drag.kind === 'tile-draw' && drag.tilemapEdit && drag.tilemapCellIndex !== undefined && tileInput.moveTile({ drag, session, pointerSamples })) return 'tile-draw'
     if (drag.kind === 'draw' && drag.edit && strokeInput.moveRaster({ drag, session, previousPoint, event, pointerSamples })) {
       if (brushPreviewOverlaySupported(session)) scheduleBrushPreviewOverlay()
       else if (point.x < 0 || point.y < 0 || point.x >= session.document.width || point.y >= session.document.height) scheduleDraw()
-      return
+      return 'draw'
     }
-    if (drag.kind === 'airbrush' && strokeInput.moveAirbrush({ drag, point, session })) return
-    if (drag.kind === 'liquify' && drag.edit && strokeInput.moveLiquify({ drag, event, session })) return
-    if (drag.kind === 'shape' && shapeInput.moveShape({ drag, point, session })) return
-    if (drag.kind === 'freeform-shape' && shapeInput.moveFreeform({ drag, point, session })) return
-    if (drag.kind === 'polygon-shape' && shapeInput.movePolygonShape({ drag, point, session })) return
-    if (drag.kind === 'line-shape' && shapeInput.moveLine({ drag, point, event })) return
-    if (drag.kind === 'curve-shape' && shapeInput.moveCurve({ drag, point, session })) return
-    if (drag.kind === 'create-text-box' && textInput.moveTextCreation({ drag, event, point })) return
-    if (drag.kind === 'create-slice' && sliceInput.moveSliceCreation({ drag, event, point, session })) return
-    if (drag.kind === 'move-slice' && drag.sliceStart && sliceInput.moveSlice({ drag, event, point, session })) return
-    if (drag.kind === 'resize-slice' && drag.sliceStart && drag.handle && sliceInput.moveSliceResize({ drag, point, session })) return
-    if (drag.kind === 'magic-preview' && selectionInput.moveMagic({ drag, point, previousPoint })) return
-    if (drag.kind === 'lasso' && selectionInput.moveLasso({ drag, event, point })) return
-    if (drag.kind === 'polygon-lasso' && selectionInput.movePolygonLasso({ drag })) return
+    if (drag.kind === 'airbrush' && strokeInput.moveAirbrush({ drag, point, session })) return 'airbrush'
+    if (drag.kind === 'liquify' && drag.edit && strokeInput.moveLiquify({ drag, event, session })) return 'liquify'
+    if (drag.kind === 'shape' && shapeInput.moveShape({ drag, point, session })) return 'shape'
+    if (drag.kind === 'freeform-shape' && shapeInput.moveFreeform({ drag, point, session })) return 'freeform-shape'
+    if (drag.kind === 'polygon-shape' && shapeInput.movePolygonShape({ drag, point, session })) return 'polygon-shape'
+    if (drag.kind === 'line-shape' && shapeInput.moveLine({ drag, point, event })) return 'line-shape'
+    if (drag.kind === 'curve-shape' && shapeInput.moveCurve({ drag, point, session })) return 'curve-shape'
+    if (drag.kind === 'create-text-box' && textInput.moveTextCreation({ drag, event, point })) return 'create-text-box'
+    if (drag.kind === 'create-slice' && sliceInput.moveSliceCreation({ drag, event, point, session })) return 'create-slice'
+    if (drag.kind === 'move-slice' && drag.sliceStart && sliceInput.moveSlice({ drag, event, point, session })) return 'move-slice'
+    if (drag.kind === 'resize-slice' && drag.sliceStart && drag.handle && sliceInput.moveSliceResize({ drag, point, session })) return 'resize-slice'
+    if (drag.kind === 'magic-preview' && selectionInput.moveMagic({ drag, point, previousPoint })) return 'magic-preview'
+    if (drag.kind === 'lasso' && selectionInput.moveLasso({ drag, event, point })) return 'lasso'
+    if (drag.kind === 'polygon-lasso' && selectionInput.movePolygonLasso({ drag })) return 'polygon-lasso'
     if (drag.kind === 'move-content' && drag.selectionStart && drag.tilemapSelectionMoveSource && tileInput.moveTileSelection({ drag, event, point, session }))
-      return
-    if (drag.kind === 'move-selection' && drag.selectionStart && selectionInput.moveSelection({ drag, event, point, session })) return
+      return 'move-tile-selection'
+    if (drag.kind === 'move-selection' && drag.selectionStart && selectionInput.moveSelection({ drag, event, point, session })) return 'move-selection'
     if (
       drag.kind === 'move-content' &&
       drag.freeTileInstanceSelectionMove &&
@@ -397,7 +401,7 @@ export function createCanvasPointerMove(ports: Ports) {
       drag.selectionStart &&
       freeTileInput.moveFreeTileSelection({ drag, session, event, point, state })
     )
-      return
+      return 'move-free-tile-selection'
     if (
       drag.kind === 'move-content' &&
       drag.freeTransform &&
@@ -405,13 +409,16 @@ export function createCanvasPointerMove(ports: Ports) {
       drag.transformStartQuad &&
       transformInput.moveFreeTransform({ drag, event, point, session })
     )
-      return
-    if (drag.kind === 'move-content' && drag.selectionStart && transformInput.moveContent({ drag, event, point, session })) return
+      return 'move-free-transform'
+    if (drag.kind === 'move-content' && drag.selectionStart && transformInput.moveContent({ drag, event, point, session })) return 'move-content'
     if (drag.kind === 'transform-content' && drag.freeTransform && drag.selectionStart && drag.handle && transformInput.resizeFreeTransform({ drag, point }))
-      return
-    if (drag.kind === 'transform-content' && drag.selectionStart && drag.handle && transformInput.resizeContent({ drag, point, event })) return
-    if (drag.kind === 'transform-text-box' && drag.transformStartTarget && textInput.moveTextTransform({ drag, event, point, session, state })) return
-    if (drag.kind === 'shear-content' && drag.selectionStart && drag.shearHandle && transformInput.shearContent({ drag, point })) return
-    if (drag.kind === 'rotate-content' && drag.selectionStart && transformInput.rotateContent({ drag, point, event })) return
+      return 'resize-free-transform'
+    if (drag.kind === 'transform-content' && drag.selectionStart && drag.handle && transformInput.resizeContent({ drag, point, event })) return 'transform-content'
+    if (drag.kind === 'transform-text-box' && drag.transformStartTarget && textInput.moveTextTransform({ drag, event, point, session, state })) return 'transform-text-box'
+    if (drag.kind === 'shear-content' && drag.selectionStart && drag.shearHandle && transformInput.shearContent({ drag, point })) return 'shear-content'
+    if (drag.kind === 'rotate-content' && drag.selectionStart && transformInput.rotateContent({ drag, point, event })) return 'rotate-content'
+    return 'unhandled-drag'
   }
 }
+
+export type CanvasPointerMoveBranch = ReturnType<ReturnType<typeof createCanvasPointerMove>>

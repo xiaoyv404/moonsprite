@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createDocument, readLayerColorAt, writeLayerColor } from '@/core/document-model'
 import { beginPixelEdit } from '@/core/history'
+import { configureRuntimeDiagnostics, resetRuntimeDiagnosticsForTests, runtimeDiagnosticSnapshot } from '@/core/runtime-diagnostics'
 import { loadEditorPreferences } from '@/core/file-preferences'
 import { patchBrushDynamicsMapping } from '@/core/pressure'
 import { beginBrushSpeedTracking, type CanvasDragState } from '@/core/canvas-input'
@@ -161,4 +162,40 @@ it('applies a pressure size change immediately during fast pointer motion', () =
   }, { documentPointsAt: (x, y) => ({ local: { x, y }, repeated: { x, y }, offset: { x: 0, y: 0 } }) },
   { strokeSegment: vi.fn(), rect: vi.fn(), all: vi.fn(), requestDraw: vi.fn() })
   expect(drag.lastBrushSize).toBe(1)
+})
+
+it('reports coalesced paint work and exclusive stage times for each slow ink mode', () => {
+  const document = createDocument('diagnostic drag', 32, 32, 'rgba')
+  useWorkspace.getState().addSession(document)
+  const session = useWorkspace.getState().sessions[0], layer = document.layers[0]
+  Object.assign(session, { tool: 'pencil', brushSize: 3, brushShape: 'square', perfectPixels: false })
+  const preferences = loadEditorPreferences()
+  let now = 100
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  configureRuntimeDiagnostics(() => {})
+  try {
+    for (const inkMode of ['simple', 'copy-alpha-color', 'lock-alpha'] as const) {
+      session.inkMode = inkMode
+      processRasterStrokeMove({
+        session, drag: { kind: 'draw', start: { x: 1, y: 1 }, last: { x: 1, y: 1 }, edit: beginPixelEdit(layer.id) },
+        previousPoint: { x: 1, y: 1 }, pointerType: 'mouse', preferences,
+        pointerSamples: [{ clientX: 3, clientY: 1 }, { clientX: 3, clientY: 1 }, { clientX: 4, clientY: 2 }]
+      }, { documentPointsAt(x, y) {
+        now += 5
+        return { local: { x, y }, repeated: { x, y }, offset: { x: 0, y: 0 } }
+      } }, { rect: () => { now += 2 }, requestDraw: () => { now += 3 }, strokeSegment: vi.fn(), all: vi.fn() })
+    }
+    const events = runtimeDiagnosticSnapshot().filter(event => event.name === 'canvas.raster-stroke.move')
+    expect(events.map(event => event.detail.inkMode)).toEqual(['simple', 'copy-alpha-color', 'lock-alpha'])
+    for (const { detail } of events) {
+      expect(detail).toMatchObject({ documentId: document.id, layerId: layer.id, tool: 'pencil', brushShape: 'square',
+        brushSize: 3, imageBrush: false, pointerSamples: 3, paintLines: 2, paintStamps: 0, stageTiming: 'exclusive-wall-time' })
+      expect(detail.dirtyRects).toBeGreaterThan(0)
+      expect(detail.dirtyRectPixels).toBeGreaterThan(0)
+      expect(detail.stages).toBe(`prepare:0.0ms,samples:15.0ms,paint:0.0ms,invalidation:${(Number(detail.dirtyRects) * 2).toFixed(1)}ms,schedule:3.0ms`)
+    }
+  } finally {
+    clock.mockRestore()
+    resetRuntimeDiagnosticsForTests()
+  }
 })

@@ -40,7 +40,7 @@ export interface Ports {
   readonly finishZoomPreview: () => import('@shared/types-view').ViewState
   readonly handlePointerDown: (event: React.PointerEvent<HTMLCanvasElement>) => void
   readonly syncPenCursor: (event: React.PointerEvent<HTMLCanvasElement>) => void
-  readonly handlePointerMove: (event: React.PointerEvent<HTMLCanvasElement>) => void
+  readonly handlePointerMove: (event: React.PointerEvent<HTMLCanvasElement>) => import('./canvas-pointer-move').CanvasPointerMoveBranch
   readonly handlePointerUp: (event: React.PointerEvent<HTMLCanvasElement>) => void
   readonly cancelActiveCanvasInteraction: () => void
   readonly hideEyedropperMagnifier: () => void

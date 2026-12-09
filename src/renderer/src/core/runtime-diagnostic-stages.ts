@@ -52,9 +52,9 @@ export function createRuntimeLatencyReporter(name: string, thresholdMs = 32, tim
     worst = {}
   }
   return {
-    record(start: number | null, detail: () => RuntimeDiagnosticDetail): void {
+    record(start: number | null, detail: () => RuntimeDiagnosticDetail, enteredAt?: number): void {
       if (start === null || !runtimeDiagnosticsActive()) return
-      const duration = performance.now() - start
+      const duration = (enteredAt ?? performance.now()) - start
       if (!Number.isFinite(duration) || duration < thresholdMs) return
       if (count === 0 || duration > maxMs) {
         let context: RuntimeDiagnosticDetail

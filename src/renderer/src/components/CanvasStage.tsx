@@ -10,6 +10,7 @@ import { useCanvasSymmetryControls } from './useCanvasSymmetryControls'
 import { useCanvasInteractionCancel } from './useCanvasInteractionCancel'
 import { createCanvasPointerDown } from './canvas-pointer-down'
 import { createCanvasPointerMove } from './canvas-pointer-move'
+import { useCanvasPointerMoveDiagnostics } from './useCanvasPointerMoveDiagnostics'
 import { publishCanvasPointerStatus } from './canvas-render-status'
 import { createCanvasPointerUp } from './canvas-pointer-up'
 import { createCanvasSamplingStart } from './canvas-sampling-start'
@@ -1443,6 +1444,12 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
   })
   const rotationStyle = { transform: 'none', transformOrigin: '50% 50%' }
   const { gradientPending, beginPendingGradientEdit, movePendingGradientEdit, endPendingGradientEdit, cancelPendingGradientEdit } = gradientConfirmation
+  const onCanvasPointerMove = useCanvasPointerMoveDiagnostics(liveInputSession, event => {
+    if (movePendingGradientEdit(event)) return 'pending-gradient-edit'
+    const operation = tweenPreviewDrag.pointerMove(event) ? 'tween-preview' : pointerMove(event)
+    rememberPaintedDrag(inputRef.current.drag, session.tool)
+    return operation
+  })
   return (
     <PerformanceProfiler id="CanvasStage">
       <CanvasViewport enabled={canvasPreferences.canvasViewScrollbarsEnabled} documentId={session.document.id}
@@ -1467,7 +1474,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
             if (event.pointerType === 'touch' || event.ctrlKey || event.metaKey || (event.pointerType === 'pen' && tabletPreferences.api === 'disabled') || !tweenPreviewDrag.pointerDown(event)) pointerDown(event)
             rememberPaintedDrag(inputRef.current.drag, session.tool)
           }}
-          onPointerMove={(event) => { if (movePendingGradientEdit(event)) return; if (!tweenPreviewDrag.pointerMove(event)) pointerMove(event); rememberPaintedDrag(inputRef.current.drag, session.tool) }}
+          onPointerMove={onCanvasPointerMove}
           onPointerUp={(event) => { if (endPendingGradientEdit(event)) return; rememberPaintedDrag(inputRef.current.drag, session.tool); if (!tweenPreviewDrag.pointerUp(event)) pointerUp(event) }}
           onPointerCancel={(event) => { if (cancelPendingGradientEdit(event)) return; if (!tweenPreviewDrag.pointerCancel(event)) pointerCancel(event) }}
           onLostPointerCapture={(event) => { if (!cancelPendingGradientEdit(event) && !tweenPreviewDrag.pointerCancel(event)) pointerLostCapture(event) }}

@@ -1,7 +1,7 @@
-import { createCanvasStrokeBrush, type StrokePreferences } from './canvas-stroke-brush'
+import { createCanvasStrokeBrush } from './canvas-stroke-brush'
+import { diagnoseRasterStroke } from './canvas-raster-stroke-diagnostics'
 import { repaintIsoStrokeTail } from './canvas-iso-stroke'
 import { RoundStrokeDamage } from './canvas-round-stroke-damage'
-import type { PointerClientPoint } from '@/core/canvas-input'
 import type { RgbaColor } from '@shared/types-color'
 import type { SelectionMask, SelectionRect } from '@shared/types-selection'
 import { beginPixelEdit, revertPixelEdit } from '@/core/history'
@@ -10,7 +10,6 @@ import { appendPerfectPixelSegment } from '@/core/tools-shapes'
 import { brushStrokeInvalidationRects, paintBrush, paintLine } from '@/core/tools-brush'
 import { beginBrushTailEdit } from '@/core/tools-pixel-edit-state'
 import { interpolateBrushAngle, type BrushGradientSample } from '@/core/tools-pixel-edit'
-import { type DocumentSession } from '@/store/workspace'
 import { activePaintLayer } from '@/store/workspace-session'
 import { updateBrushSpeedTracking, type CanvasDragState as DragState, type CanvasPoint as Point } from '@/core/canvas-input'
 import { defaultSymmetryCenter, hasSymmetry } from '@/core/symmetry'
@@ -18,27 +17,9 @@ import { smoothBrushSizeEnvelope, usesPressureDynamics } from '@/core/pressure'
 import { tileRepeatLineSegments, wrapDocumentPointForTileRepeat } from '@/core/tilemap'
 import { brushAngleWithDynamics } from './canvas-stage-helpers'
 
-interface StrokeMove {
-  session: DocumentSession
-  drag: DragState
-  previousPoint: Point
-  pointerType: string
-  pointerSamples: readonly PointerClientPoint[]
-  preferences: StrokePreferences
-}
-interface StrokeGeometry {
-  documentPointsAt(x: number, y: number, continuous?: boolean, allowOutsideCopies?: boolean): {local: Point; repeated: Point; offset: Point} | null
-}
-interface StrokeInvalidation {
-  strokeSegment(from: Point, to: Point, size: number, angle: number): void
-  rect(rect: SelectionRect): void
-  all(): void
-  requestDraw(): void
-}
-
 /** Processes a stroke's coalesced samples; geometry and rendering remain explicit ports.
 * The shared CanvasInputState owns the gesture and its undo edit. */
-export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeometry, invalidation: StrokeInvalidation): void {
+export const processRasterStrokeMove = diagnoseRasterStroke((input, geometry, invalidation, timing) => {
   const { session, drag, previousPoint, pointerType, pointerSamples, preferences } = input
   if (!drag.edit) return
   const {documentPointsAt: repeatedDocumentPointsAt} = geometry
@@ -177,6 +158,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
           toAmount: interpolate(gradient.fromAmount, gradient.toAmount, 1)
         } : undefined
       }, 'off', activeBrushDither, optimizedRotationEnabled, session.tool === 'eraser' ? 'simple' : session.inkMode)
+      if (timing) timing.paintLines++
       return [{ from, to }]
     }
     const segments = tileRepeatLineSegments(from, to, session.document.width, session.document.height, repeatMode, algorithm)
@@ -197,8 +179,10 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
         } : undefined
       }, repeatMode, activeBrushDither, optimizedRotationEnabled, session.tool === 'eraser' ? 'simple' : session.inkMode)
     }
+    if (timing) timing.paintLines += segments.length
     return segments
   }
+  timing?.enter('samples')
   if (drag.isoAlignedStroke && drag.isoGridPointer) {
     let paintedEdge = false
     for (const sample of pointerSamples) {
@@ -208,6 +192,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
       drag.brushSpeed = speedSample.state
       const targetDynamics = brushDynamicsAt(sample.pointerType ?? pointerType, sample.pressure, speedSample.speed, sample.pressureAvailable, sample.previousPressure)
       const strokes = advanceIsoGridBrushEdges(drag, repeatedPoints.repeated, targetDynamics)
+      timing?.enter('paint')
       for (const stroke of strokes) {
         paintRepeatedSegment(
         stroke.from,
@@ -228,7 +213,9 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
         drag.tileRepeatPoint = stroke.to
         paintedEdge = true
       }
+      timing?.enter('samples')
     }
+    timing?.enter('invalidation')
     if (paintedEdge) invalidateAll()
     scheduleDraw()
     return
@@ -245,6 +232,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
     }
     if (!pathChanged || !drag.path || drag.path.length < 2) { scheduleDraw(); return }
     drag.moved = true
+    timing?.enter('paint')
     repaintIsoStrokeTail(session.document, drag, (from, to, edit) => {
       paintRepeatedSegment(
       from,
@@ -328,6 +316,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
     drag.lastOpacityScale = dynamics.opacityScale
     drag.lastBrushColor = sampleColor
     drag.lastBrushGradientActive = Boolean(sampleGradient)
+    timing?.enter('paint')
     if (session.perfectPixels) {
       const path = drag.path ?? [{ ...segmentStart, size: segmentStartSize, opacityScale: segmentStartOpacityScale, angle: segmentStartAngle, color: segmentStartColor, gradient: segmentStartGradient }]
       const previousTailDirty = drag.edit.dirtyRect ? { ...drag.edit.dirtyRect } : null
@@ -363,6 +352,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
         const wrapped = wrapDocumentPointForTileRepeat(center, session.document.width, session.document.height, repeatMode)
         paintBrush(session.document, paintLayer, tail, wrapped.x, wrapped.y, center.size ?? session.brushSize, center.color ?? drag.color ?? activeColor(), session.brushShape, paintSelectionForDrag(drag), session.tool === 'pencil' || session.tool === 'eraser' ? activeBrushTexture : 'solid', session.brushTextureScale, session.tool === 'pencil' || session.tool === 'eraser' ? activeBrushImage : null, session.brushImageSettings, proceduralAntialiasStrength, activeBrushPaintMode, drag.patternOrigin, session.symmetryAxes, symmetryCenter, drag.colorReplacement, center.opacityScale ?? 1, center.coverageKey, center.overrideImageBrushColor, center.gradient, repeatMode, activeBrushDither, center.angle, optimizedRotationEnabled, session.tool === 'eraser' ? 'simple' : session.inkMode)
       }
+      if (timing) timing.paintStamps += path.length - Math.min(stableEnd, drag.perfectPixelStablePathLength ?? 0)
       drag.perfectPixelCommittedEdit = committed
       drag.perfectPixelStablePathLength = stableEnd
       drag.edit = tail
@@ -372,11 +362,13 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
       paintRepeatedSegment(segmentStart, repeatedPoint, segmentStartSize, acceptedSize, segmentStartOpacityScale, dynamics.opacityScale, segmentStartAngle, brushAngleWithDynamics(session, dynamics.angle), segmentStartColor, segmentStartGradient, sampleGradient)
       drag.path = [{ ...repeatedPoint, size: acceptedSize, opacityScale: dynamics.opacityScale, angle: brushAngleWithDynamics(session, dynamics.angle), color: sampleColor, gradient: sampleGradient }]
     }
+    timing?.enter('invalidation')
     if (repeatMode === 'off') {
       if (!damage || damage.needsEnvelope) queueStrokeInvalidation(segmentStart, repeatedPoint, Math.max(segmentStartSize, acceptedSize), Math.max(segmentStartAngle, brushAngleWithDynamics(session, dynamics.angle)))
     } else for (const segment of tileRepeatLineSegments(segmentStart, repeatedPoint, session.document.width, session.document.height, repeatMode)) {
       queueStrokeInvalidation(segment.from, segment.to, Math.max(segmentStartSize, acceptedSize), Math.max(segmentStartAngle, brushAngleWithDynamics(session, dynamics.angle)))
     }
+    timing?.enter('samples')
     segmentStart = repeatedPoint
     segmentStartSize = acceptedSize
     segmentStartOpacityScale = dynamics.opacityScale
@@ -384,6 +376,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
     segmentStartColor = sampleColor
     segmentStartGradient = sampleGradient
   }
+  timing?.enter('invalidation')
   // The segment queues cover all new paint; do not invalidate the entire layer.
   if (damage) for (const rect of damage.bands.values()) invalidateCompositeRect(rect)
   for (const rect of batchedFineInvalidations) invalidateCompositeRect(rect)
@@ -393,4 +386,4 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
   // and partial opacity can modify existing entries without growing it.
   if (!(damage && moved) && perfectPixelInvalidations.length === 0 && batchedFineInvalidations.length === 0 && !batchedStrokeInvalidation && batchSimpleStrokeInvalidation) return
   scheduleDraw(); return
-}
+})

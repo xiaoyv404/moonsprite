@@ -225,7 +225,7 @@ export function useCanvasDeviceRouter(ports: Ports) {
     }
   }, [ports.session.document.id])
 
-  const measurePointerInput = (kind: 'pointer-down' | 'pointer-move' | 'pointer-up', action: () => void): void => {
+  const measurePointerInput = (kind: 'pointer-down' | 'pointer-up', action: () => void): void => {
     const performanceProbe = window.__moonSpriteCanvasProbe
     const startedAt = performanceProbe?.recordInput ? performance.now() : 0
     try {
@@ -308,27 +308,27 @@ export function useCanvasDeviceRouter(ports: Ports) {
     ports.syncPenCursor(event)
     checkpoint('cursor')
   }, () => ({ documentId: ports.session.document.id, tool: ports.session.tool }))
-  const pointerMove = (event: React.PointerEvent<HTMLCanvasElement>): void => {
+  const pointerMove = (event: React.PointerEvent<HTMLCanvasElement>): string => {
     const hoverAccepted = hover.acceptsHover(event)
-    if (!hoverAccepted && !ports.inputRef.current.drag) return
-    if (touchNavigation.move(event)) return
-    if (event.pointerType === 'pen' && ports.tabletPreferences.api === 'disabled') return
+    if (!hoverAccepted && !ports.inputRef.current.drag) return 'filtered-hover'
+    if (touchNavigation.move(event)) return 'touch-navigation'
+    if (event.pointerType === 'pen' && ports.tabletPreferences.api === 'disabled') return 'disabled-pen'
     const auxiliaryPress = event.pointerType === 'mouse' && ((event.button === 1 && Boolean(event.buttons & 4)) || (event.button === 2 && Boolean(event.buttons & 2)))
     if (!ports.inputRef.current.acceptPointerDeviceEvent(event.nativeEvent, auxiliaryPress)) {
       // Compatibility mouse packets must not clear the live pen cursor/tool.
       event.preventDefault()
-      return
+      return 'filtered-device'
     }
     // Pointer Events represent chorded button transitions as pointermove:
     // the pen can remain in contact while its middle/side button changes.
     if (event.button === 1 || (event.pointerType === 'pen' && ((event.buttons & 4) || middlePenPointerRef.current === event.pointerId))) {
       if ((event.buttons & 4) && ports.inputRef.current.drag?.kind !== 'pan') {
         pointerDown(event)
-        return
+        return 'button-chord-down'
       }
       if (!(event.buttons & 4) && ports.inputRef.current.drag?.kind === 'pan') {
         pointerUp(event)
-        return
+        return 'button-chord-up'
       }
     }
     if (!(event.pointerType === 'pen' && ports.inputRef.current.temporaryRightClickAction) && cancelsActiveCanvasDrawWhileRightHeld(event.nativeEvent, ports.inputRef.current.drag)) {
@@ -338,17 +338,17 @@ export function useCanvasDeviceRouter(ports: Ports) {
       event.preventDefault()
       event.stopPropagation()
       ports.updateCursor(event)
-      return
+      return 'cancel-draw'
     }
     const deviceTool = deviceTemporaryTool(event, ports.tabletPreferences)
     if (!ports.inputRef.current.temporaryRightClickAction) {
       if (deviceTool) ports.inputRef.current.setTemporaryTool(event.pointerId, deviceTool)
       else if (!touchNavigation.isSampling(event.pointerId)) ports.inputRef.current.clearTemporaryTool(event.pointerId)
     }
-    inputWaitRef.current?.record(runtimeEventStartTime(event.timeStamp), () => ({ documentId: ports.session.document.id, input: 'pointer-move', pointerType: event.pointerType }))
     if (hoverAccepted) ports.syncPenCursor(event)
-    measurePointerInput('pointer-move', () => ports.handlePointerMove(rightClickToolEvent(penEraserToolEvent(event, ports.tabletPreferences), ports.inputRef.current.temporaryRightClickAction)))
+    const operation = ports.handlePointerMove(rightClickToolEvent(penEraserToolEvent(event, ports.tabletPreferences), ports.inputRef.current.temporaryRightClickAction))
     if (!hoverAccepted) hover.dismiss()
+    return operation
   }
   const pointerUp = (event: React.PointerEvent<HTMLCanvasElement>): void => {
     // Even a filtered device packet ends its own lock. Deferred shortcuts run

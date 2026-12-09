@@ -4,6 +4,7 @@ import type { SpriteDocument } from '@shared/types-document'
 import { withRasterHistoryEdit, type PackedRasterEdit } from './raster-packed-edit'
 import { readSurfacePackedRegion } from './runtime-raster'
 import { BrushEditMap } from './brush-edit-index'
+import { replayRasterStrokePatches, type RasterStrokePatches } from './raster-stroke-patches'
 import { sealBrushHistory } from './sealed-brush-history'
 import { animationLayerAtFrame, setAnimationLayerOffsetsAtFrame } from './animation'
 import { getLayer, getLayerMaskOwner, getLayerStorageOrigin, invalidateRasterContentBounds, isLayerMask, layerIndexAtStoragePoint, markLayerContentChanged, normalizeLayerPackedValue, readLayerPacked, writeLayerPacked } from './document-model'
@@ -46,6 +47,7 @@ export interface CommittedPixelChanges {
   runBefore: Uint32Array
   runAfter: Uint32Array
   regionPatches: CommittedPixelRegionPatch[]
+  strokePatches?: RasterStrokePatches
   layerOffset?: PixelEditLayerOffset
 }
 const committedPixelChanges = new WeakMap<HistoryEntry, CommittedPixelChanges>()
@@ -335,6 +337,7 @@ export interface PixelEdit {
   before: Map<number, number>
   after: Map<number, number>
   points?: PixelEditPoints
+  strokePatches?: RasterStrokePatches
   runs?: PixelEditRun[]
   denseRegion?: PixelEditDenseRegion
   layerOffset?: PixelEditLayerOffset
@@ -539,7 +542,7 @@ export function mergePixelEdits(first: PixelEdit, second: PixelEdit): PixelEdit 
 
 /** Includes every edit storage format, including compact brush/transform records. */
 export const pixelEditHasChanges = (edit: PixelEdit | null | undefined): boolean => Boolean(edit && (
-  edit.before.size > 0 || edit.points?.count || edit.runs?.length || edit.denseRegion?.count || edit.layerOffset
+  edit.before.size > 0 || edit.strokePatches?.count || edit.points?.count || edit.runs?.length || edit.denseRegion?.count || edit.layerOffset
 ))
 
 export function preparePixelEdit(document: SpriteDocument, edit: PixelEdit): void {
@@ -607,6 +610,7 @@ export function commitPixelEdit(document: SpriteDocument, edit: PixelEdit, label
     const sealed = sealBrushHistory(edit, layer, layerForFrame, label, frameId, linkedLayerIds)
     if (sealed) return sealed
   }
+  const strokePatches = edit.strokePatches
   const brushPatch = regionPatchFromBrush(layer, edit)
   const capacity = brushPatch ? 0 : edit.before.size + pointCount
   let xs = new Int32Array(capacity)
@@ -683,10 +687,11 @@ export function commitPixelEdit(document: SpriteDocument, edit: PixelEdit, label
   const denseRegion = edit.denseRegion
   if (denseRegion?.count) regionPatches.unshift(regionPatchFromDenseEdit(layer, denseRegion))
   const layerOffset = edit.layerOffset
-  if (xs.length === 0 && runCount === 0 && regionPatches.length === 0 && !layerOffset) return null
+  if (!strokePatches && xs.length === 0 && runCount === 0 && regionPatches.length === 0 && !layerOffset) return null
   const replay = (side: 'before' | 'after'): void => {
-    if (!runCount && !regionPatches.length && !xs.length) return
     const layer = layerForFrame()
+    if (strokePatches) replayRasterStrokePatches(layer, strokePatches, side, getLayerStorageOrigin(layer))
+    if (!runCount && !regionPatches.length && !xs.length) return
     const origin = getLayerStorageOrigin(layer)
     const undo = side === 'before', runs = undo ? runBefore : runAfter, points = undo ? before : after
     const normalizePoint = isLayerMask(layer) || layer.format === 'indexed' || document.colorMode === 'grayscale'
@@ -719,7 +724,7 @@ export function commitPixelEdit(document: SpriteDocument, edit: PixelEdit, label
   }
   const entry: HistoryEntry = {
     label,
-    bytes: xs.byteLength + ys.byteLength + before.byteLength + after.byteLength + runXs.byteLength + runYs.byteLength + runLengths.byteLength + runBefore.byteLength + runAfter.byteLength + regionPatchBytes + (layerOffset ? 32 : 0),
+    bytes: (strokePatches?.bytes ?? 0) + xs.byteLength + ys.byteLength + before.byteLength + after.byteLength + runXs.byteLength + runYs.byteLength + runLengths.byteLength + runBefore.byteLength + runAfter.byteLength + regionPatchBytes + (layerOffset ? 32 : 0),
     undo: () => { replay('before'); if (layerOffset) applyLayerOffset(layerOffset.beforeX, layerOffset.beforeY) },
     redo: () => { replay('after'); if (layerOffset) applyLayerOffset(layerOffset.afterX, layerOffset.afterY) },
     invalidation: linkedLayerIds.length > 1
@@ -727,7 +732,7 @@ export function commitPixelEdit(document: SpriteDocument, edit: PixelEdit, label
       : edit.dirtyRect ? { kind: 'region', frameId, rect: { ...edit.dirtyRect } } : undefined,
     affectedLayerIds: linkedLayerIds.length > 0 ? linkedLayerIds : [edit.layerId]
   }
-  if (capturePersistentChanges) committedPixelChanges.set(entry, { layerId: edit.layerId, frameId, xs, ys, before, after, runXs, runYs, runLengths, runBefore, runAfter, regionPatches, layerOffset })
+  if (capturePersistentChanges) committedPixelChanges.set(entry, { layerId: edit.layerId, frameId, xs, ys, before, after, runXs, runYs, runLengths, runBefore, runAfter, regionPatches, strokePatches, layerOffset })
   return entry
 }
 
@@ -747,6 +752,7 @@ export function revertPixelEdit(document: SpriteDocument, edit: PixelEdit | null
   const layer = !maskTarget && edit.frameId && document.animation?.activeFrameId !== edit.frameId
     ? animationLayerAtFrame(document, edit.layerId, edit.frameId) ?? getLayer(document, edit.layerId)
     : getLayer(document, edit.layerId)
+  if (edit.strokePatches) replayRasterStrokePatches(layer, edit.strokePatches, 'before', getLayerStorageOrigin(layer))
   withRasterHistoryEdit(layer, raster => {
     const normalize = (value: number) => normalizeLayerPackedValue(document, layer, value)
     for (let offset = (edit.runs?.length ?? 0) - 1; offset >= 0; offset--) {

@@ -110,9 +110,10 @@ fn handle_macos_event(app: &AppHandle, event: tauri::RunEvent) {
     let tauri::RunEvent::Opened { urls } = event else {
         return;
     };
-    let paths = supported_file_paths(urls.into_iter().filter_map(|url| {
-        url.to_file_path().ok().map(PathBuf::into_os_string)
-    }));
+    let paths = supported_file_paths(
+        urls.into_iter()
+            .filter_map(|url| url.to_file_path().ok().map(PathBuf::into_os_string)),
+    );
     if paths.is_empty() {
         return;
     }
@@ -220,7 +221,8 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(windows)]
                 {
-                    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
+                    let icon =
+                        tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
                     window.set_icon(icon)?;
                 }
                 platform_diagnostics::install_webview_failure_diagnostics(&window)?;

@@ -44,5 +44,5 @@ it('enables automatic lag capture without a manual marker button', () => {
   fireEvent.click(screen.getByRole('option', { name: '卡顿现场采集' }))
   expect(loadDiagnosticMode()).toBe('lag')
   expect(screen.queryByRole('button', { name: '标记此刻卡顿' })).not.toBeInTheDocument()
-  expect(screen.getByText(/自动识别明显延迟/)).toBeInTheDocument()
+  expect(screen.getByText(/明显延迟会自动保存前后证据/)).toBeInTheDocument()
 })

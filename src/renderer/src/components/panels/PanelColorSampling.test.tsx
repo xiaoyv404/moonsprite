@@ -128,7 +128,7 @@ it('opens preview playback settings above its floating ancestor', () => {
 it.each(['alt', 'eyedropper'])('samples the reference source with %s without moving the reference', mode => {
   const source = document.createElement('canvas')
   source.width = source.height = 2
-  useReferenceImages.getState().add(source)
+  useReferenceImages.getState().add(source, undefined, new Uint8ClampedArray(2 * 2 * 4))
   if (mode === 'eyedropper') useWorkspace.getState().setTool('eyedropper')
   const view = render(<ReferenceImagePanel docked onClose={() => {}} />, { wrapper: I18nProvider })
   clickSample(view.container.querySelector('.preview-canvas-wrap')!, mode === 'alt')

@@ -52,6 +52,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install chromium --only-shell
       - run: pnpm check:maintenance
       - if: needs.scope.outputs.web == 'true'
         run: pnpm exec vitest run src/renderer/src/platform/document-drop-service.test.ts
@@ -75,6 +76,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install chromium --only-shell
       - run: pnpm check:maintenance
       - if: needs.scope.outputs.web == 'true'
         run: pnpm typecheck

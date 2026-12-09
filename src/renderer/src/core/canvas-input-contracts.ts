@@ -7,11 +7,7 @@ import type { SelectionMask, SelectionMode, SelectionQuad, SelectionRect } from 
 import type { SpriteDocument } from '@shared/types-document'
 import type { TilemapCell } from '@shared/types-tiles'
 import { type PixelEdit } from './history'
-import {
-  type SelectionTransformLayerState,
-  type SelectionTransformSource,
-  type SelectionTranslationPreview
-} from './tools-selection-transform-types'
+import type { SelectionTransformLayerState, SelectionTransformSource, SelectionTranslationPreview } from './tools-selection-transform-types'
 import { type BrushGradientSample } from './tools-pixel-edit'
 import { type SelectionShearTransform } from './selection'
 import type { TilemapEdit, TilemapSelectionMoveSource } from './tilemap'
@@ -167,6 +163,7 @@ export interface CanvasDragState extends LayerMoveState {
   pathRedo?: CanvasStrokePoint[]
   polygonPathRasterCache?: PolygonPathRasterCache
   isoAlignedStroke?: 'pencil' | 'eraser'
+  isoStableSegmentCount?: number
   isoAlignedDirection?: IsoLineDirection
   isoAlignedRawAnchor?: CanvasPoint
   isoAlignedRawEndpoint?: CanvasPoint

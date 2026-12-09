@@ -5,6 +5,8 @@ import { createFreeTileSourceEditRaster, freeTileSourceSnapshotFromEditRaster } 
 import { growFreeTileStrokeRaster } from '@/core/free-tile-stroke-raster'
 import { beginPixelEdit, revertPixelEdit } from '@/core/history'
 import { paintLine } from '@/core/tools-brush'
+import { loadEditorPreferences } from '@/core/file-preferences'
+import { createCanvasStrokeBrush } from './canvas-stroke-brush'
 import type { FreeTileInstanceTransform } from '@/core/free-tile'
 import type { CanvasDragState } from '@/core/canvas-input-contracts'
 import { sessionFromDocument } from '@/store/workspace-session'
@@ -96,6 +98,48 @@ it('continues one pointer stroke through repeated left/up and right/down expansi
   paint(reference, 1, 128, false)
   expect(previewFreeTileSource).toHaveBeenCalledTimes(path.length - 1)
   expect(freeTileSourceSnapshotFromEditRaster(actual.raster, actual.drag.edit!.dirtyRect)).toEqual(freeTileSourceSnapshotFromEditRaster(reference.raster))
+})
+
+it('matches complete isometric replay after the live tail grows the private source left and up', () => {
+  const actual = setup('rgba'), reference = setup('rgba')
+  const session = sessionFromDocument(actual.document)
+  session.view.isoViewEnabled = true
+  session.tool = 'pencil'
+  session.brushSize = 3
+  session.brushShape = 'round'
+  const preferences = loadEditorPreferences()
+  preferences.isoView = { ...preferences.isoView, snapToGrid: false }
+  const brush = createCanvasStrokeBrush(session, preferences)
+  const color = { r: 15, g: 110, b: 210, a: 255 }
+  Object.assign(actual.drag, { isoAlignedStroke: 'pencil', color, path: [{ x: 8, y: 8, size: 3, opacityScale: 0.5, color }] })
+  const input = createFreeTileEditCanvasInput({ ...brush, localPointAt: (x: number, y: number) => ({ x, y }),
+    compositeCacheRef: { current: { invalidateAll: vi.fn() } }, scheduleDraw: vi.fn()
+  } as unknown as Parameters<typeof createFreeTileEditCanvasInput>[0])
+  const state = { previewFreeTileSource: vi.fn() }
+  growFreeTileStrokeRaster(reference.drag, { x: -290, y: -290 }, { x: 290, y: 290 }, 3)
+  let x = 8, y = 8
+  for (const [dx, dy] of [[1, 0], [0, 1], [-2, 0], [0, -2], [2, 0]]) {
+    for (let batch = 0; batch < 4; batch++) {
+      const pointerSamples = Array.from({ length: 8 }, () => ({ clientX: x += dx * 5, clientY: y += dy * 5, pointerType: 'mouse' }))
+      input.moveFreeTileEdit({ drag: actual.drag, session, previousPoint: actual.drag.last, pointerSamples,
+        event: { pointerType: 'mouse' }, brushDynamicsAt: () => ({ size: 3, opacityScale: 0.5, angle: 0, gradientAmount: null }),
+        activeColor: () => color, activeBrushTexture: 'solid', activeBrushImage: null,
+        proceduralAntialiasStrength: 0, activeBrushPaintMode: 'paint', state
+      } as unknown as Parameters<typeof input.moveFreeTileEdit>[0])
+      const { raster, drag } = reference
+      revertPixelEdit(raster.document, drag.edit)
+      drag.edit = beginPixelEdit(raster.layer.id)
+      const samples = actual.drag.path!
+      for (let i = 1; i < samples.length; i++) {
+        const from = samples[i - 1], to = samples[i]
+        paintLine(raster.document, raster.layer, drag.edit, from.x - raster.origin.x, from.y - raster.origin.y,
+          to.x - raster.origin.x, to.y - raster.origin.y, 3, color, null, 'round', 'solid', 1, null,
+          undefined, 0, 'paint', undefined, 'balanced', undefined, undefined, undefined, { fromOpacityScale: 0.5, toOpacityScale: 0.5 })
+      }
+      expectSnapshot(freeTileSourceSnapshotFromEditRaster(actual.raster, actual.drag.edit!.dirtyRect), freeTileSourceSnapshotFromEditRaster(raster))
+    }
+  }
+  expect(actual.drag.isoStableSegmentCount).toBeGreaterThan(2)
 })
 
 it('keeps selection and pattern anchored and reuses capacity inside the expanded area', () => {

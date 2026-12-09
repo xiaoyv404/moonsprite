@@ -1,4 +1,5 @@
 import { createCanvasStrokeBrush, type StrokePreferences } from './canvas-stroke-brush'
+import { repaintIsoStrokeTail } from './canvas-iso-stroke'
 import { RoundStrokeDamage } from './canvas-round-stroke-damage'
 import type { PointerClientPoint } from '@/core/canvas-input'
 import type { RgbaColor } from '@shared/types-color'
@@ -152,7 +153,8 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
   color: RgbaColor,
   fromGradient: BrushGradientSample | undefined,
   toGradient: BrushGradientSample | undefined,
-  algorithm: 'raster' | 'balanced' = 'raster'
+  algorithm: 'raster' | 'balanced' = 'raster',
+  edit = drag.edit!
   ): Array<{ from: Point; to: Point }> => {
     // The overwhelmingly common path has tile repeat disabled. Avoid
     // allocating/splitting a one element segment list in that case; DEV.5
@@ -161,7 +163,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
     if (repeatMode === 'off') {
       const gradient = brushLineGradient(fromGradient, toGradient)
       const interpolate = (start: number, end: number, progress: number): number => start + (end - start) * progress
-      paintLine(session.document, activePaintLayer(session), drag.edit!, from.x, from.y, to.x, to.y, session.brushSize, color, paintSelectionForDrag(drag), session.brushShape, session.tool === 'pencil' || session.tool === 'eraser' ? activeBrushTexture : 'solid', session.brushTextureScale, session.tool === 'pencil' || session.tool === 'eraser' ? activeBrushImage : null, session.brushImageSettings, proceduralAntialiasStrength, activeBrushPaintMode, drag.patternOrigin, algorithm, session.symmetryAxes, symmetryCenter, drag.colorReplacement, {
+      paintLine(session.document, activePaintLayer(session), edit, from.x, from.y, to.x, to.y, session.brushSize, color, paintSelectionForDrag(drag), session.brushShape, session.tool === 'pencil' || session.tool === 'eraser' ? activeBrushTexture : 'solid', session.brushTextureScale, session.tool === 'pencil' || session.tool === 'eraser' ? activeBrushImage : null, session.brushImageSettings, proceduralAntialiasStrength, activeBrushPaintMode, drag.patternOrigin, algorithm, session.symmetryAxes, symmetryCenter, drag.colorReplacement, {
         damage,
         fromSize,
         toSize,
@@ -181,7 +183,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
     const gradient = brushLineGradient(fromGradient, toGradient)
     const interpolate = (start: number, end: number, progress: number): number => start + (end - start) * progress
     for (const segment of segments) {
-      paintLine(session.document, activePaintLayer(session), drag.edit!, segment.from.x, segment.from.y, segment.to.x, segment.to.y, session.brushSize, color, paintSelectionForDrag(drag), session.brushShape, session.tool === 'pencil' || session.tool === 'eraser' ? activeBrushTexture : 'solid', session.brushTextureScale, session.tool === 'pencil' || session.tool === 'eraser' ? activeBrushImage : null, session.brushImageSettings, proceduralAntialiasStrength, activeBrushPaintMode, drag.patternOrigin, algorithm, session.symmetryAxes, symmetryCenter, drag.colorReplacement, {
+      paintLine(session.document, activePaintLayer(session), edit, segment.from.x, segment.from.y, segment.to.x, segment.to.y, session.brushSize, color, paintSelectionForDrag(drag), session.brushShape, session.tool === 'pencil' || session.tool === 'eraser' ? activeBrushTexture : 'solid', session.brushTextureScale, session.tool === 'pencil' || session.tool === 'eraser' ? activeBrushImage : null, session.brushImageSettings, proceduralAntialiasStrength, activeBrushPaintMode, drag.patternOrigin, algorithm, session.symmetryAxes, symmetryCenter, drag.colorReplacement, {
         fromSize: interpolate(fromSize, toSize, segment.fromProgress),
         toSize: interpolate(fromSize, toSize, segment.toProgress),
         fromOpacityScale: interpolate(fromOpacityScale, toOpacityScale, segment.fromProgress),
@@ -243,11 +245,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
     }
     if (!pathChanged || !drag.path || drag.path.length < 2) { scheduleDraw(); return }
     drag.moved = true
-    revertPixelEdit(session.document, drag.edit)
-    drag.edit = beginPixelEdit(activePaintLayer(session).id)
-    for (let index = 1; index < drag.path.length; index += 1) {
-      const from = drag.path[index - 1]
-      const to = drag.path[index]
+    repaintIsoStrokeTail(session.document, drag, (from, to, edit) => {
       paintRepeatedSegment(
       from,
       to,
@@ -260,14 +258,14 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
       from.color ?? drag.color ?? activeColor(),
       from.gradient,
       to.gradient,
-      'balanced'
+      'balanced',
+      edit
       )
-    }
+    }, invalidateCompositeRect)
     const alignedTarget = drag.path.at(-1)!
     const localTarget = wrapDocumentPointForTileRepeat(alignedTarget, session.document.width, session.document.height, repeatMode)
     drag.last = localTarget
     drag.tileRepeatPoint = alignedTarget
-    invalidateAll()
     scheduleDraw()
     return
   }

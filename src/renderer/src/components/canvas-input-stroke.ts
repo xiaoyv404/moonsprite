@@ -4,6 +4,7 @@ import type { RgbaColor } from '@shared/types-color'
 import type { SelectionMask, SelectionRect } from '@shared/types-selection'
 import { animationMaskAt } from '@/core/document-model'
 import { beginPixelEdit, mergePixelEdits } from '@/core/history'
+import { brushEditParent } from '@/core/tools-pixel-edit-state'
 import { applyLiquifyHoldPath, applyLiquifyPushPath, createLiquifyPushStroke, temporaryLiquifyModeForShift } from '@/core/liquify'
 import { collectSmoothBrushArea } from '@/core/smooth-brush'
 import { applyAccumulatedLiquifyPush } from '@/components/canvas-liquify-interaction'
@@ -316,7 +317,8 @@ export function createStrokeCanvasInput(ports: Ports) {
   function endRaster({ drag, state, session }: { drag: DragState; state: ReturnType<typeof useWorkspace.getState>; session: DocumentSession }): boolean {
     const { t, compositeCacheRef, lineAnchorHistoryRef } = ports
     if (drag.kind === 'draw' && drag.edit) {
-      if (drag.perfectPixelCommittedEdit) drag.edit = mergePixelEdits(drag.perfectPixelCommittedEdit, drag.edit)
+      const prefix = drag.perfectPixelCommittedEdit ?? brushEditParent(drag.edit)
+      if (prefix) drag.edit = mergePixelEdits(prefix, drag.edit)
       const entry = state.commitPixelEdit(drag.edit, session.tool === 'eraser' ? t('canvas.history.eraser') : t('canvas.history.draw'), {
         stroke: true,
         durationMs: Math.max(1, Date.now() - (drag.startedAt ?? Date.now()))

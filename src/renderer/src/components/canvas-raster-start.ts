@@ -8,6 +8,8 @@ import { type DocumentSession } from '@/store/workspace'
 import { CanvasInputState, beginBrushSpeedTracking, type CanvasPoint as Point } from '@/core/canvas-input'
 import { wrapDocumentPointForTileRepeat } from '@/core/tilemap'
 import { brushAngleWithDynamics } from './canvas-stage-helpers'
+import { recordRuntimeDiagnostic, runtimeDiagnosticsActive } from '@/core/runtime-diagnostics'
+import { publishedRaster } from '@/core/raster-storage/surface'
 import { workerStrokeSessions } from './canvas-raster-commit'
 import { canStartCanvasGeneralRasterWorker, startCanvasGeneralRasterWorker } from './canvas-general-raster-worker'
 import type { StrokePreferences } from './canvas-stroke-brush'
@@ -128,12 +130,32 @@ export function createCanvasRasterStart(ports: {
       session.tool === 'eraser' && event.button === 2 ? { source: { ...session.primaryColor }, target: { ...session.secondaryColor } } : undefined
     const strokeColor = activeColor(event.button)
     const gradient = colorReplacement ? undefined : brushGradientAt(strokeColor, dynamics.gradientAmount)
+    const coversCanvas = editableLayer.offsetX <= 0 && editableLayer.offsetY <= 0
+      && editableLayer.offsetX + editableLayer.width >= session.document.width && editableLayer.offsetY + editableLayer.height >= session.document.height
     const workerEligible = !isoGridSnapActive && !isoLineAlignmentActive && !gridSnapActive && pixelEditSelection === session.selection && !activeBrushImage
       && activeBrushTexture === 'solid' && activeBrushPaintMode === 'paint' && !activeBrushDither?.enabled && !proceduralAntialiasStrength
       && !gradient && !colorReplacement && Number.isInteger(strokeStart.x) && Number.isInteger(strokeStart.y)
       && canStartCanvasRasterWorker(session, editableLayer)
     const generalWorkerEligible = !workerEligible && pixelEditSelection === session.selection && session.document.layers.includes(editableLayer)
       && canStartCanvasGeneralRasterWorker(session, editableLayer)
+    if (runtimeDiagnosticsActive()) recordRuntimeDiagnostic('operation-stage', 'canvas.raster-stroke.route', {
+      documentId: session.document.id, layerId: editableLayer.id, tool: session.tool, inkMode: session.tool === 'eraser' ? 'simple' : session.inkMode,
+      brushShape: session.brushShape, brushSize: dynamics.size,
+      route: workerEligible ? 'uniform' : generalWorkerEligible ? 'general' : 'synchronous',
+      // The first failed condition explains why a constant brush did not use the tile-based worker.
+      uniformBlocker: workerEligible ? null
+        : isoGridSnapActive ? 'iso-grid-snap' : isoLineAlignmentActive ? 'iso-line-alignment' : gridSnapActive ? 'grid-snap'
+        : pixelEditSelection !== session.selection ? 'tilemap-selection' : activeBrushImage ? 'image-brush'
+        : activeBrushTexture !== 'solid' ? 'brush-texture' : activeBrushPaintMode !== 'paint' ? 'brush-paint-mode'
+        : activeBrushDither?.enabled ? 'dither' : proceduralAntialiasStrength ? 'procedural-antialias'
+        : gradient ? 'gradient' : colorReplacement ? 'color-replacement'
+        : !Number.isInteger(strokeStart.x) || !Number.isInteger(strokeStart.y) ? 'fractional-start'
+        : !coversCanvas ? 'layer-coverage' : 'session-or-layer-state',
+      canvasWidth: session.document.width, canvasHeight: session.document.height,
+      layerWidth: editableLayer.width, layerHeight: editableLayer.height,
+      layerOffsetX: editableLayer.offsetX, layerOffsetY: editableLayer.offsetY,
+      layerStorage: publishedRaster(editableLayer) ? 'tiled' : editableLayer.runtimeRaster ? 'sparse' : 'dense'
+    })
     if (!isoGridSnapActive && !workerEligible && !generalWorkerEligible) {
       paintBrush(
         session.document,

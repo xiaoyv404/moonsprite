@@ -10,7 +10,25 @@ function publish() {
   if (result.done) throw Error('Missing stroke acknowledgement')
   const reply = result.value
   if (reply.type === 'ready') pending = undefined
-  const transfer = reply.type === 'expanded' ? [reply.pixels.buffer] : reply.type === 'patch' ? [reply.points.indices.buffer, reply.points.before.buffer, reply.points.after.buffer] : []
+  if (reply.type === 'patch') {
+    const patches = [reply]
+    while (patches.length < 16) {
+      const next = pending!.next()
+      if (next.done) throw Error('Missing stroke acknowledgement')
+      if (next.value.type !== 'patch') {
+        // Keep the first non-patch reply for the next ACK.
+        const held = next
+        pending = ({ next: () => held, [Symbol.iterator]: () => ({ next: () => held }) } as IterableIterator<GeneralStrokeReply>)
+        break
+      }
+      patches.push(next.value)
+    }
+    const batch = { type: 'patch-batch' as const, patches }
+    const transfer = patches.flatMap(patch => [patch.points.indices.buffer, patch.points.before.buffer, patch.points.after.buffer])
+    send(batch, transfer as ArrayBuffer[])
+    return
+  }
+  const transfer = reply.type === 'expanded' ? [reply.pixels.buffer] : []
   send(reply, transfer as ArrayBuffer[])
 }
 self.onmessage = ({ data }: MessageEvent<GeneralStrokeRequest>) => {

@@ -145,26 +145,27 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
             geometry = data.geometry; alias = shareRasterSurface(layer); origin = data.origin
             storage = rasterStorageIdentity(layer); revisionOfLayer = getLayerContentRevision(layer)
             post({ type: 'ack' }); break
-          case 'patch': {
-            const { points, rect } = data
-            if (!points.count || points.count > 4096 || points.count !== points.indices.length || points.count !== points.before.length || points.count !== points.after.length ||
-              rect.width > 64 || rect.height > 64) throw Error('Invalid general raster patch')
-            const begin = profile ? performance.now() : 0
-            if (profile) { firstPatchAt ??= begin; patchCount++ }
-            for (let y = Math.floor(rect.y / 64); y <= Math.floor((rect.y + rect.height - 1) / 64); y++) {
-              for (let x = Math.floor(rect.x / 64); x <= Math.floor((rect.x + rect.width - 1) / 64); x++) {
-                dirtyTiles.set(x + ',' + y, { x: x * 64, y: y * 64, width: Math.min(64, width - x * 64), height: Math.min(64, height - y * 64) })
+          case 'patch-batch': case 'patch': {
+            for (const patch of data.type === 'patch' ? [data] : data.patches) {
+              const { points, rect } = patch
+              if (!points.count || points.count > 4096 || points.count !== points.indices.length || points.count !== points.before.length || points.count !== points.after.length ||
+                rect.width > 64 || rect.height > 64) throw Error('Invalid general raster patch')
+              const begin = profile ? performance.now() : 0
+              if (profile) { firstPatchAt ??= begin; patchCount++ }
+              for (let y = Math.floor(rect.y / 64); y <= Math.floor((rect.y + rect.height - 1) / 64); y++) {
+                for (let x = Math.floor(rect.x / 64); x <= Math.floor((rect.x + rect.width - 1) / 64); x++) {
+                  dirtyTiles.set(x + ',' + y, { x: x * 64, y: y * 64, width: Math.min(64, width - x * 64), height: Math.min(64, height - y * 64) })
+                }
               }
+              publishRasterStrokePatch(doc, layer, edit, points, rect)
+              storage = rasterStorageIdentity(layer); revisionOfLayer = getLayerContentRevision(layer)
+              alias = shareRasterSurface(layer)
+              invalidate(rect); rememberPaintedDrag(drag, session.tool)
+              if (profile) maxPublicationMs = Math.max(maxPublicationMs, performance.now() - begin)
             }
-            publishRasterStrokePatch(doc, layer, edit, points, rect)
-            storage = rasterStorageIdentity(layer); revisionOfLayer = getLayerContentRevision(layer)
-            alias = shareRasterSurface(layer)
-            invalidate(rect); rememberPaintedDrag(drag, session.tool)
-            if (profile) maxPublicationMs = Math.max(maxPublicationMs, performance.now() - begin)
             post({ type: 'ack' }); break
           }
           case 'ready':
-            drag.last = data.last; drag.moved = data.moved; drag.path = data.pathEnd ? [data.pathEnd] : []
             ready = true; pump?.(); break
         }
       } catch (error) { reject(error) }

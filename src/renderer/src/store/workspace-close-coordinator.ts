@@ -1,3 +1,4 @@
+import { pendingSolidFillsDone } from '@/core/pending-solid-fill'
 import type { DocumentSession } from './workspace-types'
 
 export type DocumentCloseChoice = 'cancel' | 'discard' | 'save'
@@ -44,7 +45,11 @@ export function createApplicationCloseCoordinator(ports: ApplicationClosePorts):
     try {
       await ports.prepare()
       if (!await ports.waitForSaves()) return
-      for (const session of ports.sessions()) if (ports.resolvePending && !await ports.resolvePending(session)) return
+      for (const session of ports.sessions()) {
+        const fills = pendingSolidFillsDone(session.document.id)
+        if (fills) await fills
+        if (ports.resolvePending && !await ports.resolvePending(session)) return
+      }
       // Flush before the dirty check: a produced frame that has not finished
       // encoding yet must reach the archive instead of being dropped on exit.
       await ports.flushRecordings(ports.sessions())
@@ -61,7 +66,7 @@ export function createApplicationCloseCoordinator(ports: ApplicationClosePorts):
       await ports.waitForDocumentCloses()
       if (!await ports.waitForSaves()) return
       const hasUnsavedChanges = (): boolean => ports.sessions().some(session =>
-        session.document.dirty && discardedRevisions.get(session) !== session.revision)
+        pendingSolidFillsDone(session.document.id) !== null || (session.document.dirty && discardedRevisions.get(session) !== session.revision))
       if (hasUnsavedChanges()) return
       for (const session of ports.sessions()) {
         if (discardedRevisions.get(session) === session.revision && session.recoveryOriginId === null) {

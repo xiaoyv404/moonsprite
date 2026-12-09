@@ -1,3 +1,4 @@
+import { cancelPendingSolidFills } from '@/core/pending-solid-fill'
 import { registerCanvasKeyboard } from './canvas-keyboard-router'
 import { useEffect } from 'react'
 import { clearCanvasToolGestures } from '@/core/canvas-tool-gesture-lock'
@@ -42,6 +43,9 @@ interface Ports {
 
 export function useCanvasInteractionCancel(ports: Ports) {
   const cancelActiveCanvasInteraction = (): void => {
+    const owner = ports.inputRef.current
+    if (owner.drag?.fillController) owner.drag.fillController.abort()
+    else cancelPendingSolidFills(ports.session.document.id, owner)
     ports.magicGestureRef.current?.cancel()
     if (canvasColorSamplingActiveFor(ports.canvasRef.current)) endCanvasColorSampling()
     clearCanvasToolGestures()
@@ -65,9 +69,12 @@ export function useCanvasInteractionCancel(ports: Ports) {
     if (ports.adjustmentPreviewEditRef.current) prepareAdjustmentPreviewEdit(ports.session.document.id)
     const state = useWorkspace.getState()
     let documentChanged = false
-    if (drag.kind === 'fill' && drag.fillHistoryCommitted) {
-      state.undo()
-      documentChanged = true
+    if (drag.kind === 'fill' && drag.fillHistoryEntry) {
+      const live = state.sessions.find(item => item.document.id === state.activeId)
+      if (live?.document === ports.session.document && live.history.latestUndoEntry === drag.fillHistoryEntry && live.document.animation?.activeFrameId === drag.edit?.frameId) {
+        state.undo()
+        documentChanged = true
+      }
     } else if (drag.kind === 'smooth' && drag.edit) {
       state.cancelSmoothBrushStroke(drag.edit)
       documentChanged = true
@@ -143,8 +150,11 @@ export function useCanvasInteractionCancel(ports: Ports) {
       if (cancelPendingGradientOnEscape(event, ports.session.document.id)) return
       if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || document.querySelector('.modal-backdrop')) return
       if (ports.inputRef.current.drag) cancelActiveCanvasInteraction()
+      else cancelPendingSolidFills(ports.session.document.id, ports.inputRef.current)
     }
-    return registerCanvasKeyboard({ isActive: () => useWorkspace.getState().activeId === ports.session.document.id, keyDown: prepareGradientConfirmation })
+    const owner = ports.inputRef.current
+    const unregister = registerCanvasKeyboard({ isActive: () => useWorkspace.getState().activeId === ports.session.document.id, keyDown: prepareGradientConfirmation })
+    return () => { unregister(); cancelPendingSolidFills(ports.session.document.id, owner) }
     // The capture phase updates floating preview ownership before App handles Escape.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ports.session.document.id])

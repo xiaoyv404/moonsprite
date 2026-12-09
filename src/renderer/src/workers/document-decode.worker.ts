@@ -1,5 +1,6 @@
 import type { SpriteDocument } from '@shared/types-document'
 import { decodeAseprite } from '@/core/aseprite'
+import { decodeGifAnimation, hasGifSignature } from '@/core/gif-import'
 import { decodePsd } from '@/core/psd'
 import { setRuntimeAppLocale, type AppLocale } from '@/core/localization'
 import { decodeProject, type ProjectDecodeReport } from '@/core/project-format'
@@ -95,13 +96,14 @@ export const processDocumentDecodeRequest = (
   try {
     const suffix = fileExtension(filePath)
     const fileName = fileNameFromPath(filePath)
-    const project = isMoonSpriteProjectPath(filePath)
+    const gif = hasGifSignature(data)
+    const project = !gif && isMoonSpriteProjectPath(filePath)
     const backup = isMoonSpriteBackupPath(filePath)
     const reportDecodeProgress = (progress: number): void => {
       if (reportProgress) postMessage({ id, progress: prepareInitialComposite ? progress * 0.9 : progress }, [])
     }
     const droppedTimelapseFrames: ProjectDecodeReport[] = []
-    const document = project
+    const document = gif ? decodeGifAnimation(data, fileName) : project
       ? decodeProject(data, { onProgress: reportDecodeProgress, onDroppedTimelapseFrames: (report) => droppedTimelapseFrames.push(report) })
       : suffix === 'psd'
         ? decodePsd(data, fileName.replace(/\.psd$/i, ''), reportDecodeProgress)

@@ -10,7 +10,8 @@ import { rehydrateRuntimeRasterDocument } from './runtime-raster'
 import { installDecodedPublications, packDecodedPublications, type DecodedPublications } from './raster-storage/decoded'
 import { restoreDecodedRasterBounds, type DecodedRasterBounds } from './document-decode-metadata'
 import { exportAnimationGif } from './gif'
-import { decodeGifAnimation } from './gif-import'
+import { decodeGifAnimation, hasGifSignature } from './gif-import'
+import { cooperativeCopy } from './cooperative-copy'
 import { compositeDocument } from './document-composite'
 import { encodeBmp } from './bmp'
 import { beginRuntimeDiagnosticOperation, runtimeDiagnosticsActive, type RuntimeDiagnosticOperation } from './runtime-diagnostics'
@@ -143,12 +144,6 @@ export function normalizeSaveDialogPath(filePath: string, format: SaveImageKind 
     : `${filePath}.${extension}`
 }
 
-// Chat clients can expose GIF cache files with a static-image extension.
-// Inspect the signature before choosing a decoder that flattens animation.
-const hasGifSignature = (data: Uint8Array): boolean => data.length >= 6
-  && data[0] === 0x47 && data[1] === 0x49 && data[2] === 0x46
-  && data[3] === 0x38 && (data[4] === 0x37 || data[4] === 0x39) && data[5] === 0x61
-
 const decodeStructuredDocumentFile = (data: Uint8Array, filePath: string, onProgress?: (value: number) => void, onDroppedTimelapseFrames?: (report: ProjectDecodeReport) => void): SpriteDocument => {
   const suffix = fileExtension(filePath)
   const fileName = fileNameFromPath(filePath)
@@ -229,6 +224,7 @@ const zipArchiveStats = (data: Uint8Array): ZipArchiveStats | null => {
 }
 
 export const shouldDecodeDocumentInWorker = (data: Uint8Array, filePath: string): boolean => {
+  if (hasGifSignature(data)) return true
   const suffix = fileExtension(filePath)
   if (isMoonSpriteProjectPath(filePath)) {
     if (data.byteLength > DIRECT_PROJECT_MAX_ARCHIVE_BYTES) return true
@@ -331,6 +327,7 @@ const ensureDecodeWorker = (): Worker => {
     request.reject(error)
   }
   worker.onerror = (event) => resetDecodeWorker(new DocumentDecodeWorkerTransportError(event.message || 'Document decode worker failed'))
+  worker.onmessageerror = () => resetDecodeWorker(new DocumentDecodeWorkerTransportError('Invalid document decode worker response'))
   sharedDecodeWorker = worker
   return worker
 }
@@ -375,14 +372,17 @@ const decodeDocumentFileInWorker = (data: Uint8Array, filePath: string, onProgre
 })
 
 export async function decodeDocumentFileAsync(data: Uint8Array, filePath: string, onProgress?: (value: number) => void, onDroppedTimelapseFrames?: (report: ProjectDecodeReport) => void): Promise<SpriteDocument> {
-  if (hasGifSignature(data)) return decodeStructuredDocumentFile(data, filePath, onProgress, onDroppedTimelapseFrames)
+  const gif = hasGifSignature(data)
   const suffix = fileExtension(filePath)
-  const project = isMoonSpriteProjectPath(filePath)
+  const project = !gif && isMoonSpriteProjectPath(filePath)
   const backup = isMoonSpriteBackupPath(filePath)
-  if ((project || suffix === 'ase' || suffix === 'aseprite' || suffix === 'psd') && typeof Worker !== 'undefined' && shouldDecodeDocumentInWorker(data, filePath)) {
-    const source = data.slice()
+  if (typeof Worker !== 'undefined' && shouldDecodeDocumentInWorker(data, filePath)) {
+    // Transfer an independent copy for GIF callers, which may reuse the input.
+    // Projects retain the owned copy as their incremental-save baseline.
+    const copy = await cooperativeCopy(data)
+    const source = gif ? data : copy
     try {
-      const result = await decodeDocumentFileInWorker(data, filePath, onProgress, project, onDroppedTimelapseFrames)
+      const result = await decodeDocumentFileInWorker(gif ? copy : data, filePath, onProgress, project, onDroppedTimelapseFrames)
       if (project && !backup) registerProjectSaveBaseline(result.document, filePath, source)
       if (result.initialComposite) {
         registerPendingInitialDocumentComposite(result.document, result.initialComposite, result.document.animation?.activeFrameId)
@@ -399,7 +399,7 @@ export async function decodeDocumentFileAsync(data: Uint8Array, filePath: string
       return document
     }
   }
-  if (!browserRasterImageExtensions.includes(suffix as (typeof browserRasterImageExtensions)[number])) {
+  if (gif || !browserRasterImageExtensions.includes(suffix as (typeof browserRasterImageExtensions)[number])) {
     const document = decodeStructuredDocumentFile(data, filePath, onProgress, onDroppedTimelapseFrames)
     if (project && !backup) registerProjectSaveBaseline(document, filePath, data)
     return document

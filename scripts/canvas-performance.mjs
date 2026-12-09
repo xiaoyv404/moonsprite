@@ -461,6 +461,7 @@ async function benchmarkScenarioPage(page, size, scenario) {
     if (initialView) await prepareToolScenario(page, initialView, 'fill', 'bucket')
     results.push(await runScenario(page, size, scenario, async () => {
       await page.mouse.click(center.x, center.y, { button: 'left' })
+      await page.waitForFunction(() => (window.__moonSpriteCanvasProbe?.operationCount?.('bucket.prepare-total') ?? 0) > 0, undefined, { timeout: 10_000 })
     }))
   }
 

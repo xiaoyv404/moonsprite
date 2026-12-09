@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createDocument, createLayer, writeLayerColor } from '@/core/document'
 import { addBlankAnimationFrame, animationCelKey, ensureAnimationDocument, setAnimationCelOffsetsForKeys } from '@/core/animation'
+import { exportAnimationGif } from '@/core/gif'
 import { compositeDocument } from '@/core/document-composite'
 import { paintBrush } from '@/core/tools'
 import { beginPixelEdit } from '@/core/history'
@@ -12,6 +13,21 @@ import { decodeProject, encodeProject } from '@/core/project-format'
 import { processDocumentDecodeRequest, type DecodeWorkerResponse } from './document-decode.worker'
 
 describe('document opening first frame', () => {
+  it('decodes a GIF identified by its bytes and transfers both frames', () => {
+    const source = createDocument('two frames', 1, 1, 'rgba')
+    writeLayerColor(source, source.layers[0], 0, { r: 255, g: 0, b: 0, a: 255 })
+    addBlankAnimationFrame(source)
+    writeLayerColor(source, source.layers[0], 0, { r: 0, g: 0, b: 255, a: 255 })
+    const data = exportAnimationGif(source, { scalePercent: 100, direction: 'forward' }).bytes
+    const responses: DecodeWorkerResponse[] = []
+    processDocumentDecodeRequest({ id: 2, data, filePath: 'cache.png', locale: 'zh-CN', prepareInitialComposite: false },
+      (message, transfer) => responses.push(structuredClone(message, { transfer })))
+    const document = responses[0].document!
+    expect(document.sourceFilePath).toBe('cache.png')
+    expect(document.animation!.frames).toHaveLength(2)
+    expect(document.animation!.cels.map(cel => Array.from(cel.surface!.pixels))).toEqual([[255, 0, 0, 255], [0, 0, 255, 255]])
+  })
+
   it('prepares the complete active frame after transferring the document, including cel placement and opacity', () => {
     const document = createDocument('active frame', 8, 8, 'rgba')
     document.layers.push(createLayer('upper', 8, 8, 'rgba'))

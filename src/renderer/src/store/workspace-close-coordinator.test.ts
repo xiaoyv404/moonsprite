@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { enqueueSolidFill, pendingSolidFillsDone } from '@/core/pending-solid-fill'
 import { createDocument } from '@/core/document-model'
 import { sessionFromDocument } from './workspace-session'
 import { createApplicationCloseCoordinator, resolveDocumentClose, type ApplicationClosePorts } from './workspace-close-coordinator'
@@ -58,6 +59,24 @@ describe('document and application close coordination', () => {
     finish()
     await closing
     expect(p.approve).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the window open if a fill starts during the final history flush', async () => {
+    const p = ports(), session = sessionFromDocument(createDocument('late fill', 2, 2, 'rgba'))
+    session.document.dirty = false
+    p.sessions = () => [session]
+    let finish!: () => void
+    p.flushHistory = async () => {
+      enqueueSolidFill(session.document.id, {}, () => new Promise<void>(resolve => { finish = resolve }))
+    }
+    try {
+      await createApplicationCloseCoordinator(p)()
+      expect(p.cancel).toHaveBeenCalledOnce()
+      expect(p.approve).not.toHaveBeenCalled()
+    } finally {
+      finish()
+      await pendingSolidFillsDone(session.document.id)
+    }
   })
 
   it('cancels exit if an ongoing save fails', async () => {

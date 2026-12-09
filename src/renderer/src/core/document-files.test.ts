@@ -17,6 +17,7 @@ describe('document file rules', () => {
     source.animation!.frames[1].duration = 240
     const bytes = exportAnimationGif(source, { scalePercent: 100, direction: 'forward' }).bytes
     const path = `C:/chat/cache/image.${extension}`
+    expect(shouldDecodeDocumentInWorker(bytes, path)).toBe(true)
     const progress = vi.fn()
     const imported = await decodeDocumentFileAsync(bytes, path, progress)
     expect(imported.animation!.frames.map((frame) => frame.duration)).toEqual([120, 240])

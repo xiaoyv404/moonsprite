@@ -112,7 +112,7 @@ export class CanvasCompositeCache {
       const source = initialDocumentCompositeSurface(document, frameId)
       if (source) return { source, dirtyRects: [] }
     }
-    if (this.lastDocument !== document || !surface || surface.revision !== revision || surface.transient) return null
+    if (this.lastDocument !== document || !surface || surface.revision !== revision || surface.transient || surface.partiallyInitialized) return null
     return { source: surface.bitmap ?? surface.canvas,
       dirtyRects: [...(surface.pendingDirtyRects ?? []), ...(this.dirtyRects.get(frameId) ?? [])] }
   }
@@ -554,16 +554,12 @@ export class CanvasCompositeCache {
   ): CompositeSurface {
     // Layer styles depend on the current cel surface and cannot use the
     // playback shared/GPU snapshot safely across frame swaps.
-    const patchMergeLimit = this.liveRasterEdit ? 0 : compositePatchMergeLimit(document)
-    const patchWasteRatio = this.liveRasterEdit ? 1 : 3
-    const animationFastPath = animationPlayback && patchMergeLimit === undefined
     let surface = this.surfaces.get(key)
-    // Playback often starts after the editor already rendered the current
-    // frame through the normal path. Publish that surface immediately so the
-    // first navigation event cannot trigger a redundant frame composite.
-    if (surface && animationFastPath && !isolatedLayerMask && !view.relativeLuminance && !sharedAnimationCompositeSurface(document, frameId, contentRevision)) {
-      rememberSharedAnimationComposite(document, frameId, contentRevision, surface.canvas)
-    }
+    const styleMergeLimit = compositePatchMergeLimit(document)
+    const animationFastPath = animationPlayback && !this.liveRasterEdit && styleMergeLimit === undefined
+    const patchMergeLimit = this.liveRasterEdit || surface?.partiallyInitialized ? 0 : styleMergeLimit
+    const patchWasteRatio = this.liveRasterEdit || surface?.partiallyInitialized ? 1 : 3
+    const sharePlaybackSurface = animationFastPath && !isolatedLayerMask && !view.relativeLuminance && (Boolean(surface) || !animationConsumerOnly)
     const canApplyInvalidation = surface && surface.revision !== contentRevision && invalidation?.revision === contentRevision && invalidation.fromRevision <= surface.revision
     const liveKey = `${document.id}:${frameId}`
     // A live stroke can enqueue several invalidation rectangles while the
@@ -599,17 +595,26 @@ export class CanvasCompositeCache {
           ? this.createAnimationCompositeCanvas(document, contentRevision, 0, 0, document.width, document.height)
           : null
       const canvas = initialSurface ?? sharedAnimationSurface ?? animationSurface ?? new OffscreenCanvas(document.width, document.height)
+      let pendingDirtyRects: SelectionRect[] | undefined
       if (!initialSurface && !sharedAnimationSurface && !animationSurface) {
+        const full = { x: 0, y: 0, width: document.width, height: document.height }
+        const visible = visibleDocumentRect(document, fromX, fromY, toX, toY)
+        const registerInitial = !isolatedLayerMask && !view.relativeLuminance && contentRevision === 0 && !this.invalidatedInitialDocuments.has(document)
+        // Preserve complete shared frames and the neighboring samples used by smooth blits.
+        const region = visible && !registerInitial && !animationPlayback && !imageSmoothingEnabled
+          && full.width * full.height - visible.width * visible.height >= 256 * 1024 ? visible : full
+        if (region !== full) pendingDirtyRects = subtractRect(full, region)
         const pixels = isolatedLayerMask
-          ? renderLayerMaskRegion(isolatedLayerMask, 0, 0, document.width, document.height)
-          : compositeRegion(document, 0, 0, document.width, document.height, this.compositeCache, contentRevision, undefined, sourceDirtyRect)
+          ? renderLayerMaskRegion(isolatedLayerMask, region.x, region.y, region.width, region.height)
+          : compositeRegion(document, region.x, region.y, region.width, region.height, this.compositeCache, contentRevision, undefined, sourceDirtyRect)
         if (!isolatedLayerMask && view.relativeLuminance) applyRelativeLuminance(pixels)
-        canvas.getContext('2d')?.putImageData(imageData(pixels, document.width, document.height), 0, 0)
-        if (!isolatedLayerMask && !view.relativeLuminance && contentRevision === 0 && !this.invalidatedInitialDocuments.has(document)) registerInitialDocumentCompositeSurface(document, canvas, frameId)
+        canvas.getContext('2d')?.putImageData(imageData(pixels, region.width, region.height), region.x, region.y)
+        if (registerInitial) registerInitialDocumentCompositeSurface(document, canvas, frameId)
       }
-      if (animationFastPath && !animationConsumerOnly && !isolatedLayerMask && !view.relativeLuminance) rememberSharedAnimationComposite(document, frameId, contentRevision, canvas)
       surface = {
         canvas,
+        pendingDirtyRects,
+        partiallyInitialized: Boolean(pendingDirtyRects),
         revision: contentRevision,
         reserveBitmapBytes: document.width * document.height >= 256 * 256,
         transient: transientFallback
@@ -619,7 +624,9 @@ export class CanvasCompositeCache {
       this.clearLivePreview(document, frameId)
     } else {
       const invalidationStartedAt = window.__moonSpriteCanvasProbe?.recordOperationStage ? performance.now() : 0
-      const visibleRect = visibleDocumentRect(document, fromX, fromY, toX, toY)
+      const visibleRect = surface.partiallyInitialized && (animationPlayback || imageSmoothingEnabled)
+        ? { x: 0, y: 0, width: document.width, height: document.height }
+        : visibleDocumentRect(document, fromX, fromY, toX, toY)
       const invalidRects = mergeOverlappingRects([...(surface.pendingDirtyRects ?? []), ...(this.dirtyRects.get(frameId) ?? [])], patchMergeLimit, patchWasteRatio)
       const dirtyRects: SelectionRect[] = []
       const pendingDirtyRects: SelectionRect[] = []
@@ -671,11 +678,15 @@ export class CanvasCompositeCache {
       // otherwise a later undo/redo invalidation can be skipped and leave the
       // old pixels visible even though the document has been restored.
       this.clearLivePreview(document, frameId)
+      if (!surface.pendingDirtyRects) surface.partiallyInitialized = false
+    }
+    if (sharePlaybackSurface && !surface.pendingDirtyRects?.length && !sharedAnimationCompositeSurface(document, frameId, contentRevision)) {
+      rememberSharedAnimationComposite(document, frameId, contentRevision, surface.canvas)
     }
     // Building an ImageBitmap copies the whole surface to the GPU. During a
     // live brush stroke that copy competes with the small dirty-rect upload on
     // every pointer frame, so defer it until the committed frame is stable.
-    if (!livePreviewAlreadyPainted) this.scheduleSurfaceBitmap(surface)
+    if (!livePreviewAlreadyPainted && !surface.partiallyInitialized) this.scheduleSurfaceBitmap(surface)
     const visibleWidth = Math.max(0, toX - fromX)
     const visibleHeight = Math.max(0, toY - fromY)
     if (render && visibleWidth > 0 && visibleHeight > 0) {

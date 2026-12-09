@@ -95,8 +95,8 @@ export interface CanvasDragState extends LayerMoveState {
   start: CanvasPoint
   last: CanvasPoint
   edit?: PixelEdit
-  fillHistoryLabel?: string
-  fillHistoryCommitted?: boolean
+  fillHistoryEntry?: import('./history').HistoryEntry
+  fillController?: AbortController
   perfectPixelCommittedEdit?: PixelEdit
   perfectPixelStablePathLength?: number
   smoothStroke?: { visited: Set<number> }

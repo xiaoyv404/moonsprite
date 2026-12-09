@@ -1510,33 +1510,37 @@ pub fn file_exists(file_path: String) -> bool {
 }
 
 #[tauri::command]
-pub fn read_binary(
+pub async fn read_binary(
     file_path: String,
     on_progress: Channel<BinaryReadProgress>,
 ) -> Result<Response, String> {
-    let mut file = fs::File::open(&file_path).map_err(|error| error.to_string())?;
-    let total_bytes = file.metadata().map_err(|error| error.to_string())?.len();
-    let capacity = usize::try_from(total_bytes).unwrap_or(0);
-    let mut output = Vec::with_capacity(capacity);
-    let mut chunk = vec![0_u8; 256 * 1024];
-    let mut bytes_read = 0_u64;
-    let _ = on_progress.send(BinaryReadProgress {
-        bytes_read,
-        total_bytes,
-    });
-    loop {
-        let count = file.read(&mut chunk).map_err(|error| error.to_string())?;
-        if count == 0 {
-            break;
-        }
-        output.extend_from_slice(&chunk[..count]);
-        bytes_read = bytes_read.saturating_add(count as u64);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut file = fs::File::open(&file_path).map_err(|error| error.to_string())?;
+        let total_bytes = file.metadata().map_err(|error| error.to_string())?.len();
+        let capacity = usize::try_from(total_bytes).unwrap_or(0);
+        let mut output = Vec::with_capacity(capacity);
+        let mut chunk = vec![0_u8; 256 * 1024];
+        let mut bytes_read = 0_u64;
         let _ = on_progress.send(BinaryReadProgress {
             bytes_read,
             total_bytes,
         });
-    }
-    Ok(Response::new(output))
+        loop {
+            let count = file.read(&mut chunk).map_err(|error| error.to_string())?;
+            if count == 0 {
+                break;
+            }
+            output.extend_from_slice(&chunk[..count]);
+            bytes_read = bytes_read.saturating_add(count as u64);
+            let _ = on_progress.send(BinaryReadProgress {
+                bytes_read,
+                total_bytes,
+            });
+        }
+        Ok(Response::new(output))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -1637,7 +1641,7 @@ pub fn cache_project_preview(
 }
 
 #[tauri::command]
-pub fn write_binary_atomic(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+pub async fn write_binary_atomic(app: AppHandle, request: Request<'_>) -> Result<(), String> {
     let file_path = request_path(&request, FILE_PATH_HEADER)?;
     let data = raw_request_data(&request)?;
     let path = Path::new(&file_path);
@@ -1655,28 +1659,34 @@ pub fn write_binary_atomic(app: AppHandle, request: Request<'_>) -> Result<(), S
     {
         return Err("工程备份为只读文件，请另存为新的 .moonsprite 工程。".to_string());
     }
-    if is_moonsprite_project_path(path) {
-        if let Some((backup_versions, backup_retention)) = backup_policy {
-            atomic_write_with_validation_and_backup(
-                path,
-                backup_directory
-                    .as_deref()
-                    .expect("backup directory exists when backups are enabled"),
-                backup_versions,
-                backup_retention,
-                |output| output.write_all(data).map_err(|error| error.to_string()),
-                validate_project_archive_file,
-            )
+    let data = data.to_vec();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = Path::new(&file_path);
+        if is_moonsprite_project_path(path) {
+            if let Some((backup_versions, backup_retention)) = backup_policy {
+                atomic_write_with_validation_and_backup(
+                    path,
+                    backup_directory
+                        .as_deref()
+                        .expect("backup directory exists when backups are enabled"),
+                    backup_versions,
+                    backup_retention,
+                    |output| output.write_all(&data).map_err(|error| error.to_string()),
+                    validate_project_archive_file,
+                )
+            } else {
+                atomic_write_with_validation(
+                    path,
+                    |output| output.write_all(&data).map_err(|error| error.to_string()),
+                    validate_project_archive_file,
+                )
+            }
         } else {
-            atomic_write_with_validation(
-                path,
-                |output| output.write_all(data).map_err(|error| error.to_string()),
-                validate_project_archive_file,
-            )
+            atomic_write(path, &data)
         }
-    } else {
-        atomic_write(path, data)
-    }
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

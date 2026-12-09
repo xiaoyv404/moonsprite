@@ -13,6 +13,7 @@ import { createLayerMoveCanvasInput } from './canvas-input-layer-move'
 import { createLineConnectionCanvasInput } from './canvas-input-line-connection'
 import { createStrokeCanvasInput } from './canvas-input-stroke'
 import { createFreeTileEditCanvasInput } from './canvas-input-free-tile-edit'
+import { cancelPendingSolidFills } from '@/core/pending-solid-fill'
 import { createFillCanvasInput } from './canvas-input-fill'
 import { createTileCanvasInput } from './canvas-input-tile'
 import type { FreeTileInstance } from '@shared/types-tiles'
@@ -341,6 +342,7 @@ export function createCanvasPointerDown(ports: Ports) {
       state.activateTilemapLayerForDrawing(selectedTilesetOwnerId)
       session = liveInputSession()
     }
+    if (!viewNavigationToolActive && (temporaryMove || session.tool !== 'fill' || fillKind !== 'bucket')) cancelPendingSolidFills(session.document.id)
     const selectedTextBox = selectedTextBoxForSession(session)
     const textBoxHit = event.button === 0 && selectedTextBox ? selectionHit(event) : 'outside'
     const textCopyTarget = !temporaryMove && session.tool === 'text' && event.button === 0 && event.altKey ? textLayerAt(point) : null

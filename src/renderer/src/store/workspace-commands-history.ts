@@ -4,6 +4,7 @@ import { workspaceCommandRuntime } from './workspace-command-runtime'
 import type { AnimationCel } from '@shared/types-animation'
 import { beginPixelEdit, commitPixelEdit, historyEntryInvalidation, pixelEditHasChanges, revertPixelEdit, type ContentInvalidationHint, type HistoryEntry } from '@/core/history'
 import { notifyCanvasPreview } from '@/core/canvas-preview-lifecycle'
+import { measureRuntimeDiagnostic } from '@/core/runtime-diagnostics'
 import { applySmoothBrush, smoothChangedLiquifyPixels } from '@/core/smooth-brush'
 import { createId, findLayerMask, isLayerEffectivelyLocked, isLayerEffectivelyVisible } from '@/core/document-model'
 import { cloneAnimationCel, disconnectAnimationCels, ensureAnimationDocument, refreshActiveAnimationFrame, restoreAnimationCels, syncActiveAnimationFrame, syncActiveAnimationLayer } from '@/core/animation'
@@ -272,7 +273,11 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
         }
         const operationProbe = window.__moonSpriteCanvasProbe
         const historyStartedAt = operationProbe?.recordOperationStage ? performance.now() : 0
-        const entry = commitPixelEdit(session.document, edit, label, Boolean(session.localHistory) && loadEditorPreferences().localHistoryEnabled)
+        const context = () => ({ documentId: session.document.id, layerId: edit.layerId })
+        const entry = measureRuntimeDiagnostic('commit.history-record', () => commitPixelEdit(session.document, edit, label, Boolean(session.localHistory) && loadEditorPreferences().localHistoryEnabled), () => ({
+          ...context(), mapPoints: edit.before.size, compactPoints: edit.points?.count ?? 0, runs: edit.runs?.length ?? 0,
+          dirtyWidth: edit.dirtyRect?.width ?? 0, dirtyHeight: edit.dirtyRect?.height ?? 0
+        }))
         operationProbe?.recordOperationStage?.('commit.history-record', performance.now() - historyStartedAt, {
           points: edit.before.size + (edit.points?.count ?? 0),
           runs: edit.runs?.length ?? 0,
@@ -286,22 +291,22 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
           committed = historyEntry
           const historyPushStartedAt = operationProbe?.recordOperationStage ? performance.now() : 0
           inheritCommittedPixelChanges(entry, historyEntry)
-          session.history.push(historyEntry)
+          measureRuntimeDiagnostic('commit.history-push', () => session.history.push(historyEntry), context)
           operationProbe?.recordOperationStage?.('commit.history-push', performance.now() - historyPushStartedAt)
           const animationSyncStartedAt = operationProbe?.recordOperationStage ? performance.now() : 0
-          syncActiveAnimationLayer(session.document, edit.layerId)
+          measureRuntimeDiagnostic('commit.animation-sync', () => syncActiveAnimationLayer(session.document, edit.layerId), context)
           operationProbe?.recordOperationStage?.('commit.animation-sync', performance.now() - animationSyncStartedAt)
           const invalidationStartedAt = operationProbe?.recordOperationStage ? performance.now() : 0
           // Canvas invalidation expands this source region for strokes/shadows
           // and invalidates style blocks, retaining unaffected canvas tiles.
-          touch(session, true, historyEntryInvalidation(entry))
+          measureRuntimeDiagnostic('commit.cache-invalidation', () => touch(session, true, historyEntryInvalidation(entry)), context)
           operationProbe?.recordOperationStage?.('commit.cache-invalidation', performance.now() - invalidationStartedAt, {
             dirtyPixels: edit.dirtyRect ? edit.dirtyRect.width * edit.dirtyRect.height : 0,
             dirtyWidth: edit.dirtyRect?.width ?? 0,
             dirtyHeight: edit.dirtyRect?.height ?? 0
           })
           const documentRecordStartedAt = operationProbe?.recordOperationStage ? performance.now() : 0
-          recordDocumentOperation(session, activity)
+          measureRuntimeDiagnostic('commit.document-record', () => recordDocumentOperation(session, activity), context)
           operationProbe?.recordOperationStage?.('commit.document-record', performance.now() - documentRecordStartedAt)
         }
       }, false)

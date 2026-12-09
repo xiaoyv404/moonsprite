@@ -38,7 +38,6 @@ export class BrushEditMap extends Map<number, number> {
   private page?: Uint32Array
   private order: number[] = []
   private deleted = 0
-  revision = 0
   private lookup(key: number, create = false) {
     const id = Math.floor(key / 256)
     if (id !== this.last) { this.page = this.pages.get(id); this.last = id }
@@ -61,7 +60,6 @@ export class BrushEditMap extends Map<number, number> {
     const word = 256 + (i >> 5), mask = 1 << (i & 31)
     if (!(p[word] & mask)) { this.order.push(key); p[word] |= mask }
     p[i] = value
-    this.revision++
     return this
   }
   override delete(index: number) {
@@ -70,10 +68,9 @@ export class BrushEditMap extends Map<number, number> {
     const i = key & 255
     this.page![256 + (i >> 5)] &= ~(1 << (i & 31))
     this.order[this.order.indexOf(key)] = -1; this.deleted++
-    this.revision++
     return true
   }
-  override clear() { this.pages.clear(); this.last = -1; this.page = undefined; this.order = []; this.deleted = 0; this.revision++ }
+  override clear() { this.pages.clear(); this.last = -1; this.page = undefined; this.order = []; this.deleted = 0 }
   override *entries(): MapIterator<[number, number]> {
     for (const key of this.order) if (key >= 0) yield [this.frame.index(key), this.value(key)!]
   }
@@ -82,8 +79,7 @@ export class BrushEditMap extends Map<number, number> {
   override [Symbol.iterator]() { return this.entries() }
   /** Runs of recorded pixels in spatial order. Translate the first index once
    * per run rather than translating each pixel twice at commit. */
-  *pairRunBatches(after: BrushEditMap, visit: (index: number, before: Uint32Array, next: Uint32Array, offset: number, length: number) => void) {
-    let pages = 0
+  visitPairRuns(after: BrushEditMap, visit: (index: number, before: Uint32Array, next: Uint32Array, offset: number, length: number) => void) {
     for (const [id, beforePage] of this.pages) {
       const afterPage = after.pages.get(id)
       for (let word = 0; word < 8; word++) {
@@ -97,7 +93,6 @@ export class BrushEditMap extends Map<number, number> {
           bits = start + length === 32 ? 0 : bits & (-1 << (start + length))
         }
       }
-      if (++pages % 32 === 0) yield
     }
   }
   override forEach(callback: (value: number, key: number, map: Map<number, number>) => void, thisArg?: unknown) {

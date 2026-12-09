@@ -3,7 +3,7 @@ import type { SelectionRect } from '@shared/types-selection'
 import type { SpriteDocument } from '@shared/types-document'
 import { withRasterHistoryEdit, type PackedRasterEdit } from './raster-packed-edit'
 import { readSurfacePackedRegion } from './runtime-raster'
-import { BrushEditMap } from './brush-edit-index'
+import { finishBrushPatch, cancelBrushPatch } from './brush-history-preparation'
 import { animationLayerAtFrame, setAnimationLayerOffsetsAtFrame } from './animation'
 import { getLayer, getLayerMaskOwner, getLayerStorageOrigin, invalidateRasterContentBounds, isLayerMask, layerIndexAtStoragePoint, markLayerContentChanged, normalizeLayerPackedValue, readLayerPacked, writeLayerPacked } from './document-model'
 
@@ -374,7 +374,7 @@ export interface PixelEditLayerOffset {
 
 type RegionPatchPixels = Uint8ClampedArray | Uint32Array
 
-interface CommittedPixelRegionPatch {
+export interface CommittedPixelRegionPatch {
   format: RasterLayer['format']
   x: number
   y: number
@@ -449,39 +449,6 @@ const regionPatchFromDenseEdit = (layer: RasterLayer, dense: PixelEditDenseRegio
   const before = new Uint8ClampedArray(dense.before.buffer as ArrayBuffer, dense.before.byteOffset, dense.before.byteLength).slice()
   const after = new Uint8ClampedArray(dense.after.buffer as ArrayBuffer, dense.after.byteOffset, dense.after.byteLength).slice()
   return { format: layer.format, x: dense.x, y: dense.y, width: dense.width, height: dense.height, before, after }
-}
-
-/** The brush already knows its footprint. Build the persistent patch directly
- * instead of allocating four per-point arrays just to discover the same box. */
-const regionPatchFromBrush = (layer: RasterLayer, edit: PixelEdit): CommittedPixelRegionPatch | null => {
-  const rect = edit.dirtyRect
-  if (!(edit.before instanceof BrushEditMap) || !(edit.after instanceof BrushEditMap) || edit.before.frame !== edit.after.frame || !rect || edit.points || edit.runs || edit.denseRegion || edit.layerOffset ||
-      edit.before.size < REGION_PATCH_MIN_POINTS || rect.width * rect.height > edit.before.size * REGION_PATCH_MAX_AREA_FACTOR) return null
-  const origin = getLayerStorageOrigin(layer)
-  const left = rect.x - layer.offsetX, top = rect.y - layer.offsetY
-  const x = left + origin.x, y = top + origin.y
-  const after = copyLayerRegion(layer, x, y, rect.width, rect.height)
-  if (!after) return null
-  const before = after.slice() as RegionPatchPixels
-  let changed = false, contained = true
-  // Both buffers originate from readSurfacePackedRegion's packed words.
-  const oldWords = new Uint32Array(before.buffer, before.byteOffset, before.byteLength / 4)
-  const newWords = new Uint32Array(after.buffer, after.byteOffset, after.byteLength / 4)
-  edit.before.visitPairRuns(edit.after, (index, oldPage, newPage, offset, length) => {
-    while (length) {
-      const localX = index % layer.width, px = localX - left, py = Math.floor(index / layer.width) - top
-      const count = Math.min(length, layer.width - localX)
-      if (px < 0 || py < 0 || px + count > rect.width || py >= rect.height) { contained = false; return }
-      const target = py * rect.width + px
-      for (let i = 0; i < count; i++) {
-        const value = oldPage[offset + i], next = newPage[offset + i]
-        if (value === next) continue
-        changed = true; oldWords[target + i] = value; newWords[target + i] = next
-      }
-      index += count; offset += count; length -= count
-    }
-  })
-  return contained && changed ? { format: layer.format, x, y, width: rect.width, height: rect.height, before, after } : null
 }
 
 const applyRegionPatch = (layer: RasterLayer, raster: Pick<PackedRasterEdit, 'copyRow'>, patch: CommittedPixelRegionPatch, pixels: RegionPatchPixels): void => {
@@ -601,7 +568,7 @@ export function commitPixelEdit(document: SpriteDocument, edit: PixelEdit, label
     ? animationLayerAtFrame(document, edit.layerId, frameId) ?? getLayer(document, edit.layerId)
     : getLayer(document, edit.layerId)
   const layer = layerForFrame()
-  const brushPatch = regionPatchFromBrush(layer, edit)
+  const brushPatch = finishBrushPatch(layer, edit)
   const capacity = brushPatch ? 0 : edit.before.size + pointCount
   let xs = new Int32Array(capacity)
   let ys = new Int32Array(capacity)
@@ -710,6 +677,7 @@ export function commitPixelEdit(document: SpriteDocument, edit: PixelEdit, label
 }
 
 export function revertPixelEdit(document: SpriteDocument, edit: PixelEdit | null | undefined): void {
+  if (edit) cancelBrushPatch(edit)
   if (!pixelEditHasChanges(edit)) return
   if (!edit) return
   if (edit.layerOffset) {

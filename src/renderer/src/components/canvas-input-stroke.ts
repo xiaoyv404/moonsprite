@@ -4,6 +4,7 @@ import type { RgbaColor } from '@shared/types-color'
 import type { SelectionMask, SelectionRect } from '@shared/types-selection'
 import { animationMaskAt } from '@/core/document-model'
 import { beginPixelEdit, mergePixelEdits } from '@/core/history'
+import { scheduleBrushPatch } from '@/core/brush-history-preparation'
 import { applyLiquifyHoldPath, applyLiquifyPushPath, createLiquifyPushStroke, temporaryLiquifyModeForShift } from '@/core/liquify'
 import { collectSmoothBrushArea } from '@/core/smooth-brush'
 import { applyAccumulatedLiquifyPush } from '@/components/canvas-liquify-interaction'
@@ -251,6 +252,7 @@ export function createStrokeCanvasInput(ports: Ports) {
           requestDraw: scheduleDraw
         }
       )
+      if (drag.edit && !session.perfectPixels) scheduleBrushPatch(activePaintLayer(session), drag.edit, () => ports.inputRef.current.drag === drag)
       return true
     }
     return false

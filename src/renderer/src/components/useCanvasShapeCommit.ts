@@ -1,9 +1,10 @@
+import { canvasInputWorkspace } from './canvas-replay-context'
 import type { SelectionMask } from '@shared/types-selection'
 import { isLayerEffectivelyLocked } from '@/core/document-model'
 import { beginPixelEdit } from '@/core/history'
 import { bezierCurvePixelPoints, filledPolygonPathPixelPoints, lineShapePixelPoints, paintShapePixelPoints, perfectPixelPathPoints } from '@/core/tools-shapes'
 import { paintBrushPath } from '@/core/tools-brush'
-import { useWorkspace, type DocumentSession } from '@/store/workspace'
+import type { DocumentSession } from '@/store/workspace'
 import { activePaintLayer } from '@/store/workspace-session'
 import { combineSelection, polygonSelection } from '@/core/selection'
 import { CanvasInputState, type CanvasDragState as DragState, type CanvasPoint as Point } from '@/core/canvas-input'
@@ -48,7 +49,7 @@ export function useCanvasShapeCommit(ports: Ports) {
       )
     )
     const after = combineSelection(before, incoming, drag.selectionMode ?? ports.session.selectionMode)
-    useWorkspace.getState().commitSelectionChange(before, after, ports.t('canvas.history.polygonLasso'))
+    canvasInputWorkspace(ports.session.document.id).commitSelectionChange(before, after, ports.t('canvas.history.polygonLasso'))
     ports.scheduleDraw()
   }
 
@@ -70,7 +71,7 @@ export function useCanvasShapeCommit(ports: Ports) {
       sourceEdit ? undefined : ports.symmetryCenter
     )
     if (sourceEdit) ports.commitFreeTileSourceDrag(drag, label)
-    else useWorkspace.getState().commitPixelEdit(edit, label)
+    else canvasInputWorkspace(ports.session.document.id).commitPixelEdit(edit, label)
   }
 
   const commitBrushPath = (drag: DragState, points: readonly Point[], label: string): void => {
@@ -105,7 +106,7 @@ export function useCanvasShapeCommit(ports: Ports) {
       ports.session.inkMode
     )
     if (sourceEdit) ports.commitFreeTileSourceDrag(drag, label)
-    else useWorkspace.getState().commitPixelEdit(edit, label)
+    else canvasInputWorkspace(ports.session.document.id).commitPixelEdit(edit, label)
   }
 
   const commitPolygonShape = (): void => {

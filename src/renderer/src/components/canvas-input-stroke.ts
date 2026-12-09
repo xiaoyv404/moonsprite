@@ -1,10 +1,12 @@
+import { canvasGeneralRasterWorkerFor } from './canvas-general-raster-worker'
+import { canvasRasterWorkerFor } from './canvas-raster-worker'
 import { processRasterStrokeMove } from './canvas-raster-stroke'
 import type { RasterLayer } from '@shared/types-layer'
 import type { RgbaColor } from '@shared/types-color'
 import type { SelectionMask, SelectionRect } from '@shared/types-selection'
 import { animationMaskAt } from '@/core/document-model'
-import { beginPixelEdit, mergePixelEdits } from '@/core/history'
-import { brushEditParent } from '@/core/tools-pixel-edit-state'
+import { beginPixelEdit } from '@/core/history'
+import { commitCanvasRaster, workerStrokeSessions } from './canvas-raster-commit'
 import { applyLiquifyHoldPath, applyLiquifyPushPath, createLiquifyPushStroke, temporaryLiquifyModeForShift } from '@/core/liquify'
 import { collectSmoothBrushArea } from '@/core/smooth-brush'
 import { applyAccumulatedLiquifyPush } from '@/components/canvas-liquify-interaction'
@@ -12,7 +14,6 @@ import { DEFAULT_GRID_SETTINGS, snapPointToGrid } from '@/core/grid'
 import { useWorkspace, type DocumentSession } from '@/store/workspace'
 import { activePaintLayer } from '@/store/workspace-session'
 import { CanvasInputState } from '@/core/canvas-input-controller'
-import { shouldPreserveLineAnchorAfterNoopDrag } from '@/core/canvas-input-preview'
 import { type CanvasDragState as DragState, type CanvasPoint as Point } from '@/core/canvas-input-contracts'
 import { type FreeTileSourceEditRaster } from '@/core/free-tile-edit'
 import { LineAnchorHistory, brushAngleWithDynamics } from './canvas-stage-helpers'
@@ -242,6 +243,29 @@ export function createStrokeCanvasInput(ports: Ports) {
   }): boolean {
     const { canvasPreferences, repeatedDocumentPointsAt, invalidateStrokeSegment, invalidateCompositeRect, compositeCacheRef, scheduleDraw } = ports
     if (drag.kind === 'draw' && drag.edit) {
+      const general = canvasGeneralRasterWorkerFor(drag)
+      if (general) {
+        general.move(previousPoint, event.pointerType, pointerSamples, { documentPointsAt: repeatedDocumentPointsAt })
+        return true
+      }
+      const worker = canvasRasterWorkerFor(drag)
+      if (worker) {
+        const points: Point[] = []
+        drag.last = drag.tileRepeatPoint ?? previousPoint
+        for (const sample of pointerSamples) {
+          const next = repeatedDocumentPointsAt(sample.clientX, sample.clientY, false, true)?.local
+          if (!next || (drag.last.x === next.x && drag.last.y === next.y)) continue
+          points.push(next)
+          drag.moved = true
+          drag.last = next
+          drag.tileRepeatPoint = next
+        }
+        if (points.length) {
+          drag.path = [{ ...drag.path?.[0], ...drag.last }]
+          worker.append(points)
+        }
+        return true
+      }
       processRasterStrokeMove(
         { session, drag, previousPoint, pointerType: event.pointerType, pointerSamples, preferences: canvasPreferences },
         { documentPointsAt: repeatedDocumentPointsAt },
@@ -315,41 +339,13 @@ export function createStrokeCanvasInput(ports: Ports) {
   }
 
   function endRaster({ drag, state, session }: { drag: DragState; state: ReturnType<typeof useWorkspace.getState>; session: DocumentSession }): boolean {
-    const { t, compositeCacheRef, lineAnchorHistoryRef } = ports
-    if (drag.kind === 'draw' && drag.edit) {
-      const prefix = drag.perfectPixelCommittedEdit ?? brushEditParent(drag.edit)
-      if (prefix) drag.edit = mergePixelEdits(prefix, drag.edit)
-      const entry = state.commitPixelEdit(drag.edit, session.tool === 'eraser' ? t('canvas.history.eraser') : t('canvas.history.draw'), {
-        stroke: true,
-        durationMs: Math.max(1, Date.now() - (drag.startedAt ?? Date.now()))
-      })
-      if (!entry) compositeCacheRef.current.clearLivePreview(session.document)
-      else if (entry.invalidation?.kind === 'region' && !session.perfectPixels) {
-        const committedSession = useWorkspace.getState().sessions.find(item => item.document.id === session.document.id)
-        // Every raster segment queued its dirty strips. Retain that queue,
-        // including the last sample that has not reached RAF yet, instead of
-        // expanding all symmetric strokes into one large commit rectangle.
-        if (committedSession) compositeCacheRef.current.retainLivePreview(session.document, entry.invalidation.frameId, committedSession.contentRevision)
-      }
-      const singlePoint = !drag.moved && drag.start.x === drag.last.x && drag.start.y === drag.last.y && Boolean(drag.path?.length)
-      if (!shouldPreserveLineAnchorAfterNoopDrag(drag, Boolean(entry)))
-        lineAnchorHistoryRef.current =
-          entry && singlePoint
-            ? {
-                documentId: session.document.id,
-                layerId: drag.edit.layerId,
-                tool: session.tool === 'eraser' ? 'eraser' : 'pencil',
-                point: { ...drag.last },
-                entry,
-                // The finished edit is no longer written. A shift-line that
-                // extends this click makes its own writable baseline.
-                baseline: drag.edit.before,
-                mergeWithNext: true
-              }
-            : null
-      if (session.tool === 'eraser') state.setLastEraserPoint(drag.last)
-      else state.setLastPencilPoint(drag.last)
-    }
+    const worker = canvasRasterWorkerFor(drag) ?? canvasGeneralRasterWorkerFor(drag)
+    if (worker) {
+      const durationMs = Math.max(1, Date.now() - (drag.startedAt ?? Date.now()))
+      const strokeSession = workerStrokeSessions.get(drag) ?? session
+      const commitPorts = { t: ports.t, lineAnchorHistoryRef: ports.lineAnchorHistoryRef, compositeCacheRef: { current: ports.compositeCacheRef.current } }
+      worker.finish(() => commitCanvasRaster(drag, useWorkspace.getState(), strokeSession, commitPorts, durationMs))
+    } else commitCanvasRaster(drag, state, session, ports)
     return false
   }
 

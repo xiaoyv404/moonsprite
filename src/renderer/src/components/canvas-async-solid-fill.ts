@@ -1,3 +1,4 @@
+import { isReleasedCanvasReplay } from './canvas-replay-context'
 import type { RasterLayer, RgbaLayer } from '@shared/types-layer'
 import type { RgbaColor } from '@shared/types-color'
 import type { CanvasPoint } from '@/core/canvas-input-contracts'
@@ -28,6 +29,7 @@ export function canComputeSolidFill(session: DocumentSession, layer: RasterLayer
 export function startCanvasSolidFill(session: DocumentSession, layer: RgbaLayer, color: RgbaColor, point: CanvasPoint, owner: object,
   complete: (edit: PixelEdit | null) => void): AbortController {
   const doc = session.document
+  const releasedReplay = isReleasedCanvasReplay(doc.id)
   const frame = doc.animation?.activeFrameId
   const { width, height } = layer
   return enqueueSolidFill(doc.id, owner, async signal => {
@@ -37,7 +39,7 @@ export function startCanvasSolidFill(session: DocumentSession, layer: RgbaLayer,
     const historyRevision = session.history.revision
     const currentSession = () => {
       const state = useWorkspace.getState()
-      return state.activeId === doc.id ? state.sessions.find(item => item.document === doc) : undefined
+      return releasedReplay || state.activeId === doc.id ? state.sessions.find(item => item.document === doc) : undefined
     }
     const contentRevision = currentSession()?.contentRevision
     const current = () => {

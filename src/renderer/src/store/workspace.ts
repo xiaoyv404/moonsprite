@@ -35,7 +35,16 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     if (!document) throw new Error('Document closed before canvas input was applied')
     const cached = byDocument.get(document)
     if (cached) return cached()
-    const read = (): WorkspaceState => ({ ...get(), ...commands, activeId: id })
+    let previous: WorkspaceState | undefined
+    let scoped: WorkspaceState
+    const read = (): WorkspaceState => {
+      const live = get()
+      if (live !== previous) {
+        scoped = { ...live, ...commands, activeId: id }
+        previous = live
+      }
+      return scoped
+    }
     const commands = createWorkspaceCommands({ ...context, get: read, set(update) {
       const result = typeof update === 'function' ? update(read()) : update
       // Canvas commands publish source document changes without switching tabs.

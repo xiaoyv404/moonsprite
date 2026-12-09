@@ -1,3 +1,6 @@
+import { canvasInputWorkspace } from './canvas-replay-context'
+import { canvasGeneralRasterWorkerFor } from './canvas-general-raster-worker'
+import { canvasRasterWorkerFor } from './canvas-raster-worker'
 import { backgroundGradientFor } from './canvas-gradient-background'
 import { cancelPendingSolidFills } from '@/core/pending-solid-fill'
 import { registerCanvasKeyboard } from './canvas-keyboard-router'
@@ -45,6 +48,8 @@ interface Ports {
 export function useCanvasInteractionCancel(ports: Ports) {
   const cancelActiveCanvasInteraction = (): void => {
     const owner = ports.inputRef.current
+    const workerStroke = canvasRasterWorkerFor(owner.drag) ?? (owner.drag && canvasGeneralRasterWorkerFor(owner.drag))
+    workerStroke?.cancel()
     if (owner.drag) backgroundGradientFor(owner.drag)?.finish(false)
     if (owner.drag?.fillController) owner.drag.fillController.abort()
     else cancelPendingSolidFills(ports.session.document.id, owner)
@@ -69,7 +74,7 @@ export function useCanvasInteractionCancel(ports: Ports) {
       return
     }
     if (ports.adjustmentPreviewEditRef.current) prepareAdjustmentPreviewEdit(ports.session.document.id)
-    const state = useWorkspace.getState()
+    const state = canvasInputWorkspace(ports.session.document.id)
     let documentChanged = false
     if (drag.kind === 'fill' && drag.fillHistoryEntry) {
       const live = state.sessions.find(item => item.document.id === state.activeId)
@@ -120,7 +125,7 @@ export function useCanvasInteractionCancel(ports: Ports) {
       const before = drag.freeTileSourceBefore
       documentChanged = state.previewFreeTileSource(before.sourceId, before.width, before.height, before.pixels, before.offsetX, before.offsetY)
       if (drag.freeTilePlacementEdit) state.cancelFreeTilePlacement(drag.freeTilePlacementEdit)
-    } else documentChanged = revertCancelledCanvasDragPixelChanges(ports.session.document, drag)
+    } else if (!workerStroke) documentChanged = revertCancelledCanvasDragPixelChanges(ports.session.document, drag)
     if (drag.kind === 'move-layer') {
       state.cancelLayerMovePreview(ports.session.document.id, drag)
       documentChanged = true
@@ -158,6 +163,7 @@ export function useCanvasInteractionCancel(ports: Ports) {
     const unregister = registerCanvasKeyboard({ isActive: () => useWorkspace.getState().activeId === ports.session.document.id, keyDown: prepareGradientConfirmation })
     return () => {
       unregister()
+      if (owner.drag) (canvasRasterWorkerFor(owner.drag) ?? canvasGeneralRasterWorkerFor(owner.drag))?.cancel()
       if (owner.drag) backgroundGradientFor(owner.drag)?.finish(false)
       cancelPendingSolidFills(ports.session.document.id, owner)
     }

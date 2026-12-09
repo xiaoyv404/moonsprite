@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enqueueRasterStroke, pendingRasterEditsDone } from '@/core/pending-solid-fill'
 import { createDocument, readLayerColorAt } from '@/core/document-model'
 import { activeTilemapCelTarget, writeTilemapCell } from '@/core/tilemap-document'
 import { beginTilemapEdit, writeTilesetTilePixels } from '@/core/tilemap'
@@ -436,6 +437,75 @@ it.each(['pencil', 'eraser', 'fill', 'shape', 'line', 'airbrush'] as const)('doe
   fireEvent.pointerMove(canvas, { pointerId: 1, buttons: 1, clientX: 162, clientY: 122 })
   fireEvent.pointerUp(canvas, { pointerId: 1, button: 0, clientX: 162, clientY: 122 })
   expect(useWorkspace.getState().sessions[0].contentRevision).toBe(revision)
+})
+
+it('replays cross-pane pencil input with the pressed tool and orders an immediate undo', async () => {
+  vi.stubGlobal('moonSprite', { readUsageStatistics: vi.fn(async () => null), writeUsageStatistics: vi.fn(async () => {}) })
+  const session = addSession('queued pencil')
+  const { document } = session
+  useWorkspace.getState().setTool('pencil')
+  useWorkspace.getState().setBrushSize(1)
+  useWorkspace.getState().setViewportSizeForDocument(document.id, { width: 320, height: 240 })
+  const view = render(<><CanvasStage session={session} /><CanvasStage session={session} /></>)
+  const panes = view.container.querySelectorAll<HTMLCanvasElement>('.stage-canvas')
+  let release!: () => void
+  enqueueRasterStroke(document.id, {}, () => new Promise<void>(resolve => { release = resolve }))
+  for (const [index, canvas] of Array.from(panes).entries()) {
+    const press = { pointerId: 1, button: 0, clientX: 160 + index * session.view.zoom, clientY: 120 }
+    fireEvent.pointerDown(canvas, { ...press, buttons: 1 })
+    fireEvent.pointerMove(canvas, { ...press, buttons: 1 })
+    fireEvent.pointerUp(canvas, { ...press, buttons: 0 })
+  }
+  const pixel = (x: number) => readLayerColorAt(document, document.layers[0], x, 4)
+  expect(pixel(4).a).toBe(0)
+  await act(async () => {
+    useWorkspace.getState().setTool('eraser')
+    useWorkspace.getState().undo()
+    release()
+    await pendingRasterEditsDone(document.id)
+  })
+  expect(pixel(4)).toEqual(session.primaryColor)
+  expect(pixel(5).a).toBe(0)
+  act(() => useWorkspace.getState().redo())
+  expect(pixel(5)).toEqual(session.primaryColor)
+})
+
+it('finishes released queued strokes on their ordered layers after switching tabs', async () => {
+  vi.stubGlobal('moonSprite', { getResourceInfo: vi.fn(async () => ({ totalBytes: 8e9, freeBytes: 4e9 })), readUsageStatistics: vi.fn(async () => null), writeUsageStatistics: vi.fn(async () => {}) })
+  const source = addSession('background target'), other = addSession('visible tab')
+  const state = useWorkspace.getState()
+  state.setActive(source.document.id)
+  const first = source.document.layers[0]
+  await state.addLayer()
+  const second = source.document.layers.at(-1)!
+  state.selectLayer(first.id)
+  state.setTool('pencil')
+  state.setBrushSize(1)
+  state.setViewportSizeForDocument(source.document.id, { width: 320, height: 240 })
+  const view = render(<CanvasStage session={source} />)
+  const canvas = view.container.querySelector<HTMLCanvasElement>('.stage-canvas')!
+  let release!: () => void
+  enqueueRasterStroke(source.document.id, {}, () => new Promise<void>(resolve => { release = resolve }))
+  const click = (index: number) => {
+    const press = { pointerId: 1, button: 0, clientX: 160 + index * source.view.zoom, clientY: 120 }
+    fireEvent.pointerDown(canvas, { ...press, buttons: 1 })
+    fireEvent.pointerUp(canvas, { ...press, buttons: 0 })
+  }
+  click(0)
+  act(() => state.selectLayer(second.id))
+  click(1)
+  act(() => state.setActive(other.document.id))
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue(new DOMRect(1000, 1000, 0, 0))
+  const observed: Array<string | null> = []
+  const stop = useWorkspace.subscribe(next => observed.push(next.activeId))
+  await act(async () => { release(); await pendingRasterEditsDone(source.document.id) })
+  stop()
+  expect(useWorkspace.getState().activeId).toBe(other.document.id)
+  expect(new Set(observed)).toEqual(new Set([other.document.id]))
+  expect(readLayerColorAt(source.document, first, 4, 4)).toEqual(source.primaryColor)
+  expect(readLayerColorAt(source.document, second, 5, 4)).toEqual(source.primaryColor)
+  expect(readLayerColorAt(source.document, first, 5, 4).a).toBe(0)
+  expect(readLayerColorAt(other.document, other.document.layers[0], 4, 4).a).toBe(0)
 })
 
 it('still paints ordinary raster layers at the same test coordinates', () => {

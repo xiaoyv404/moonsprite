@@ -80,6 +80,24 @@ export class GeneralRasterStrokeEngine {
     return this.changes(bounds)
   }
 
+  // Reversible previews may paint and then fully retract. The visible patch
+  // journal contains both writes, but that gesture has no final history entry.
+  hasFinalChanges(): boolean {
+    const tail = this.drag.edit!, prefix = this.drag.perfectPixelCommittedEdit ?? brushEditParent(tail)
+    const words = new Uint32Array(this.layer.pixels.buffer)
+    for (const edit of prefix ? [prefix, tail] : [tail]) {
+      for (const [index, value] of edit.before) {
+        if (words[index] !== (prefix?.before.get(index) ?? value)) return true
+      }
+      const points = edit.points
+      if (points) for (let i = 0; i < points.count; i++) {
+        const index = points.indices[i]
+        if (words[index] !== (prefix?.before.get(index) ?? points.before[i])) return true
+      }
+    }
+    return false
+  }
+
   private *changes(rects: (SelectionRect | undefined | null)[]): IterableIterator<GeneralStrokeReply> {
     const { layer, geometry: old } = this
     if (old.width !== layer.width || old.height !== layer.height || old.offsetX !== layer.offsetX || old.offsetY !== layer.offsetY) {

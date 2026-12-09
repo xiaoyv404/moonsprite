@@ -1,8 +1,9 @@
+import { canvasInputWorkspace } from './canvas-replay-context'
 import { useRef } from 'react'
 import type { SelectionMask, SelectionMode, SelectionRect } from '@shared/types-selection'
 import { isLayerEffectivelyLocked, isLayerEffectivelyVisible } from '@/core/document-model'
 import { DEFAULT_GRID_SETTINGS, gridCellBoundsAt } from '@/core/grid'
-import { useWorkspace, type DocumentSession } from '@/store/workspace'
+import type { DocumentSession } from '@/store/workspace'
 import { activePaintLayer } from '@/store/workspace-session'
 import { cloneSelection, combineSelection, rectSelection } from '@/core/selection'
 import { CanvasInputState, type CanvasPoint as Point, type QuickSelectionPress } from '@/core/canvas-input'
@@ -49,7 +50,7 @@ export function useCanvasQuickSelection(ports: Ports) {
     }
     const point = ports.localPointAt(event.clientX, event.clientY)
     if (!point) return
-    const state = useWorkspace.getState()
+    const state = canvasInputWorkspace(ports.session.document.id)
     state.commitFloatingPaste()
     const active = state.sessions.find((item) => item.document.id === ports.session.document.id)
     if (

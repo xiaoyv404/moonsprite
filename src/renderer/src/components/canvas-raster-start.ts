@@ -1,6 +1,6 @@
 import type { RasterLayer } from '@shared/types-layer'
 import type { RgbaColor } from '@shared/types-color'
-import type { SelectionMask } from '@shared/types-selection'
+import type { SelectionMask, SelectionRect } from '@shared/types-selection'
 import { beginPixelEdit } from '@/core/history'
 import { brushStampAnchor, paintBrush } from '@/core/tools-brush'
 import { type BrushGradientSample } from '@/core/tools-pixel-edit'
@@ -8,7 +8,12 @@ import { type DocumentSession } from '@/store/workspace'
 import { CanvasInputState, beginBrushSpeedTracking, type CanvasPoint as Point } from '@/core/canvas-input'
 import { wrapDocumentPointForTileRepeat } from '@/core/tilemap'
 import { brushAngleWithDynamics } from './canvas-stage-helpers'
+import { workerStrokeSessions } from './canvas-raster-commit'
+import { canStartCanvasGeneralRasterWorker, startCanvasGeneralRasterWorker } from './canvas-general-raster-worker'
+import type { StrokePreferences } from './canvas-stroke-brush'
+import { canStartCanvasRasterWorker, startCanvasRasterWorker } from './canvas-raster-worker'
 export function createCanvasRasterStart(ports: {
+  canvasPreferences: StrokePreferences
   tileRepeatPointAt: (clientX: number, clientY: number) => Point | null
   isoGridSnapActive: boolean
   repeatedDocumentPointsAt: (
@@ -36,6 +41,7 @@ export function createCanvasRasterStart(ports: {
   symmetryCenter: import('@/core/symmetry').SymmetryCenter
   optimizedRotationEnabled: boolean
   invalidateStrokeSegment: (from: Point, to: Point, size?: number, angle?: number) => void
+  invalidateCompositeRect: (rect: SelectionRect, ids: readonly string[], frameId?: string) => void
   inputRef: import('react').RefObject<CanvasInputState>
   isoLineAlignmentActive: boolean
   scheduleDraw: () => void
@@ -122,7 +128,13 @@ export function createCanvasRasterStart(ports: {
       session.tool === 'eraser' && event.button === 2 ? { source: { ...session.primaryColor }, target: { ...session.secondaryColor } } : undefined
     const strokeColor = activeColor(event.button)
     const gradient = colorReplacement ? undefined : brushGradientAt(strokeColor, dynamics.gradientAmount)
-    if (!isoGridSnapActive) {
+    const workerEligible = !isoGridSnapActive && !isoLineAlignmentActive && !gridSnapActive && pixelEditSelection === session.selection && !activeBrushImage
+      && activeBrushTexture === 'solid' && activeBrushPaintMode === 'paint' && !activeBrushDither?.enabled && !proceduralAntialiasStrength
+      && !gradient && !colorReplacement && Number.isInteger(strokeStart.x) && Number.isInteger(strokeStart.y)
+      && canStartCanvasRasterWorker(session, editableLayer)
+    const generalWorkerEligible = !workerEligible && pixelEditSelection === session.selection && session.document.layers.includes(editableLayer)
+      && canStartCanvasGeneralRasterWorker(session, editableLayer)
+    if (!isoGridSnapActive && !workerEligible && !generalWorkerEligible) {
       paintBrush(
         session.document,
         editableLayer,
@@ -191,6 +203,25 @@ export function createCanvasRasterStart(ports: {
       brushSpeed: beginBrushSpeedTracking({ clientX: event.clientX, clientY: event.clientY, timeStamp: event.timeStamp }),
       startedAt: Date.now(),
       ...tilemapEditDragState
+    }
+    const drag = inputRef.current.drag
+    const frameId = session.document.animation?.activeFrameId ?? 'static'
+    const invalidate = (rect: SelectionRect) => {
+      ports.invalidateCompositeRect(rect, [editableLayer.id], frameId)
+      scheduleDraw()
+    }
+    if (generalWorkerEligible || workerEligible) workerStrokeSessions.set(drag, session)
+    if (generalWorkerEligible) {
+      startCanvasGeneralRasterWorker(session, editableLayer, drag, inputRef.current, ports.canvasPreferences, invalidate)
+    } else if (workerEligible) {
+      startCanvasRasterWorker(session, editableLayer, drag, inputRef.current, {
+        width: session.document.width, height: session.document.height, size: dynamics.size, color: { ...strokeColor },
+        opacityScale: dynamics.opacityScale, inkMode: session.tool === 'eraser' ? 'simple' : session.inkMode,
+        shape: session.brushShape, angle: brushAngleWithDynamics(session, dynamics.angle), optimizedRotation: optimizedRotationEnabled,
+        symmetryAxes: { ...session.symmetryAxes }, symmetryCenter: { ...symmetryCenter },
+        selection: pixelEditSelection ? { x: pixelEditSelection.x, y: pixelEditSelection.y, width: pixelEditSelection.width, height: pixelEditSelection.height } : undefined,
+        maskedSelection: Boolean(pixelEditSelection?.mask)
+      }, invalidate)
     }
     scheduleDraw()
   }

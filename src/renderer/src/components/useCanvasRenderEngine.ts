@@ -183,12 +183,12 @@ export function useCanvasRenderEngine(ports: Ports) {
     [ports.session.document.id]
   )
 
-  const invalidateCompositeRect = (selection: SelectionRect | null | undefined, layerIds?: readonly string[]): void => {
+  const invalidateCompositeRect = (selection: SelectionRect | null | undefined, layerIds?: readonly string[], frameId = ports.session.document.animation?.activeFrameId): void => {
     const paintTarget = activePaintLayer(ports.session)
-    compositeCacheRef.current.invalidateDocumentRect(
+    currentCompositeCache.invalidateDocumentRect(
       selection,
       ports.session.document,
-      ports.session.document.animation?.activeFrameId,
+      frameId,
       layerIds?.length ? layerIds : [paintTarget.id]
     )
   }

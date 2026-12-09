@@ -1,3 +1,4 @@
+import { canvasInputWorkspace } from './canvas-replay-context'
 import { growFreeTileStrokeRaster } from '@/core/free-tile-stroke-raster'
 import { useEffect, useRef } from 'react'
 import type { SelectionMask, SelectionRect } from '@shared/types-selection'
@@ -7,7 +8,7 @@ import { advanceAirbrushClock } from './canvas-airbrush-clock'
 import { applyLiquifyHoldStep } from '@/core/liquify'
 import { accumulateLiquifyHoldStrength, createLiquifyHoldClock, type LiquifyHoldClock } from '@/components/canvas-liquify-interaction'
 import { brushStrokeInvalidationRects, paintBrush } from '@/core/tools-brush'
-import { useWorkspace, type DocumentSession } from '@/store/workspace'
+import type { DocumentSession } from '@/store/workspace'
 import { LIQUIFY_RESET_COMMAND_EVENT, type LiquifyResetCommandDetail } from '@/core/command-context'
 import { activePaintLayer } from '@/store/workspace-session'
 import { CanvasInputState, type CanvasDragState as DragState } from '@/core/canvas-input'
@@ -111,7 +112,7 @@ export function useCanvasStrokeClock(ports: Ports) {
         }
       }
       const cropped = freeTileSourceSnapshotFromEditRaster(sourceEdit, drag.edit.dirtyRect)
-      if (!useWorkspace.getState().previewFreeTileSource(drag.freeTileSourceId!, cropped.width, cropped.height, cropped.pixels, cropped.offsetX, cropped.offsetY)) return
+      if (!canvasInputWorkspace(ports.session.document.id).previewFreeTileSource(drag.freeTileSourceId!, cropped.width, cropped.height, cropped.pixels, cropped.offsetX, cropped.offsetY)) return
       ports.scheduleDraw()
       return
     }
@@ -199,7 +200,7 @@ export function useCanvasStrokeClock(ports: Ports) {
     const reset = (event: Event): void => {
       const detail = (event as CustomEvent<LiquifyResetCommandDetail>).detail
       if (!detail || detail.documentId !== ports.session.document.id) return
-      useWorkspace.getState().resetLiquify()
+      canvasInputWorkspace(ports.session.document.id).resetLiquify()
     }
     window.addEventListener(LIQUIFY_RESET_COMMAND_EVENT, reset)
     return () => window.removeEventListener(LIQUIFY_RESET_COMMAND_EVENT, reset)

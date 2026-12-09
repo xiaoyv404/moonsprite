@@ -1,6 +1,7 @@
+import { canvasInputWorkspace } from './canvas-replay-context'
 import type { FreeTileInstance, TilemapCell } from '@shared/types-tiles'
 import type { SelectionMask, SelectionRect } from '@shared/types-selection'
-import { useWorkspace, type DocumentSession } from '@/store/workspace'
+import type { DocumentSession } from '@/store/workspace'
 import { activePaintLayer } from '@/store/workspace-session'
 import { cloneSelection, selectionContains } from '@/core/selection'
 import { type CanvasDragState as DragState, type CanvasPoint as Point } from '@/core/canvas-input'
@@ -216,7 +217,7 @@ export function useCanvasTileTarget(ports: Ports) {
     const sourceEdit = freeTileSourceEditForDrag(drag)
     if (!sourceEdit || !drag.freeTileSourceId) return false
     const after = freeTileSourceSnapshotFromEditRaster(sourceEdit, drag.kind === 'free-tile-edit' || drag.kind === 'airbrush' ? drag.edit?.dirtyRect : undefined)
-    useWorkspace.getState().commitFreeTileSourceEdit(drag.freeTileSourceId, sourceEdit.before, after, label, drag.freeTilePlacementEdit)
+    canvasInputWorkspace(ports.session.document.id).commitFreeTileSourceEdit(drag.freeTileSourceId, sourceEdit.before, after, label, drag.freeTilePlacementEdit)
     return true
   }
   return {

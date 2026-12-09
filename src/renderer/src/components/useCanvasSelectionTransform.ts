@@ -1,3 +1,4 @@
+import { canvasInputWorkspace } from './canvas-replay-context'
 import { measureRuntimeStages } from '@/core/runtime-diagnostic-stages'
 import { drawingAnchorActive, drawingAnchorPoint } from '@/core/canvas-centered-drawing'
 import { useEffect, useRef } from 'react'
@@ -231,7 +232,7 @@ export function useCanvasSelectionTransform(ports: Ports) {
           drag.appliedPreviewShear = shear ? { ...shear } : undefined
           drag.appliedPreviewQuad = cloneSelectionQuad(quad) ?? undefined
           drag.appliedPreviewPivot = drag.previewPivot ? { ...drag.previewPivot } : undefined
-          useWorkspace.getState().previewFreeTileSource(drag.freeTileSourceId, cropped.width, cropped.height, cropped.pixels, cropped.offsetX, cropped.offsetY)
+          canvasInputWorkspace(ports.session.document.id).previewFreeTileSource(drag.freeTileSourceId, cropped.width, cropped.height, cropped.pixels, cropped.offsetX, cropped.offsetY)
           ports.compositeCacheRef.current.invalidateAll()
         }
       } else if (drag.deferredSelectionPreview) {

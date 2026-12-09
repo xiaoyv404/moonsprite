@@ -21,7 +21,10 @@ self.onmessage = ({ data }: MessageEvent<GeneralStrokeRequest>) => {
       case 'start': pending = engine!.stamp(); publish(); break
       case 'move': pending = engine!.move(data.move); publish(); break
       case 'ack': publish(); break
-      case 'finish': mirror = engine!.layer.pixels; engine = undefined; send({ type: 'finished' }); break
+      case 'finish': {
+        const unchanged = !engine!.hasFinalChanges()
+        mirror = engine!.layer.pixels; engine = undefined; send({ type: 'finished', unchanged }); break
+      }
     }
   } catch (error) { send({ type: 'error', message: error instanceof Error ? error.message : String(error) }) }
 }

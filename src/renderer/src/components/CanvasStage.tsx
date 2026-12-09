@@ -1,3 +1,5 @@
+import { useQueuedCanvasPointers } from './useQueuedCanvasPointers'
+import { withDeviceTemporaryTool } from './canvas-device-tools'
 import { rememberPaintedDrag } from './canvas-recent-colors'
 import { paintingCursorPixelCenter } from '@/core/painting-cursor'
 import { referenceNavigationActive } from './canvas-reference-input'
@@ -158,7 +160,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     quickMoveToolActive,
     sessionWithActiveQuickTool,
     sharedCanvasSession,
-    liveInputSession,
+    liveInputSession: readInputSession,
     modifierActive,
     brushLineConnectionHasPriority,
     temporaryMoveActive,
@@ -178,6 +180,10 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     get lineAnchor() { return lineAnchor }
   })
   const inputRef = useRef(new CanvasInputState())
+  const replaySession = useRef<DocumentSession | null>(null)
+  const liveInputSession = (): DocumentSession => replaySession.current
+    ? withDeviceTemporaryTool(replaySession.current, inputRef.current.temporaryTool, inputRef.current.temporaryRightClickAction)
+    : readInputSession()
   const gradientEditRef = useRef<{ handle: GradientEditHandle; pointerId: number; origin: { x: number; y: number }; start: { x: number; y: number }; end: { x: number; y: number }; center?: { x: number; y: number }; bounds?: { x: number; y: number; width: number; height: number } } | null>(null)
   const refreshPenCursorRef = useRef<() => void>(() => {})
   const publishedSelectionSizePreviewRef = useRef<import('./selection-size-preview-events').SelectionSizePreviewDetail | null>(null)
@@ -1271,6 +1277,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     get eyedropperLens() { return eyedropperLens }
   })
   const startRaster = createCanvasRasterStart({
+    canvasPreferences,
     get tileRepeatPointAt() { return tileRepeatPointAt },
     get isoGridSnapActive() { return isoGridSnapActive },
     get repeatedDocumentPointsAt() { return repeatedDocumentPointsAt },
@@ -1282,6 +1289,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     get invalidateStrokeSegment() { return invalidateStrokeSegment },
     get inputRef() { return inputRef },
     get isoLineAlignmentActive() { return isoLineAlignmentActive },
+    get invalidateCompositeRect() { return invalidateCompositeRect },
     get scheduleDraw() { return scheduleDraw }
   })
   const moveSymmetry = createCanvasSymmetryMove({
@@ -1450,6 +1458,29 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
     rememberPaintedDrag(inputRef.current.drag, session.tool)
     return operation
   })
+  const orderedPointers = useQueuedCanvasPointers(session.document.id, readInputSession, replaySession,
+    () => ({ bounds: stageBounds(), size: stageSize(), view: { ...liveViewRef.current } }), {
+    down(event) {
+      if (beginPendingGradientEdit(event)) return
+      if (gradientPending() && session.tool === 'fill' && session.fillKind === 'gradient' && event.pointerType !== 'touch' && event.button !== 1 && !event.ctrlKey && !event.metaKey && !inputRef.current.spaceHeld) {
+        event.preventDefault()
+        return
+      }
+      if (event.pointerType === 'touch' || event.ctrlKey || event.metaKey || (event.pointerType === 'pen' && tabletPreferences.api === 'disabled') || !tweenPreviewDrag.pointerDown(event)) pointerDown(event)
+      rememberPaintedDrag(inputRef.current.drag, liveInputSession().tool)
+    },
+    move: onCanvasPointerMove,
+    up(event) {
+      if (endPendingGradientEdit(event)) return
+      rememberPaintedDrag(inputRef.current.drag, liveInputSession().tool)
+      if (!tweenPreviewDrag.pointerUp(event)) pointerUp(event)
+    },
+    cancel(event) {
+      if (!cancelPendingGradientEdit(event) && !tweenPreviewDrag.pointerCancel(event)) pointerCancel(event)
+    }
+  }, event => {
+    if (!cancelPendingGradientEdit(event) && !tweenPreviewDrag.pointerCancel(event)) pointerLostCapture(event)
+  }, quickSelectCell)
   return (
     <PerformanceProfiler id="CanvasStage">
       <CanvasViewport enabled={canvasPreferences.canvasViewScrollbarsEnabled} documentId={session.document.id}
@@ -1465,20 +1496,7 @@ export function CanvasStage({ session: storedSession }: { session: DocumentSessi
           style={{ ...rotationStyle, ...canvasCursorStyle }}
           className={`stage-canvas ${session.tool === 'zoom' ? 'zoom-tool-canvas' : ''}`}
           aria-label={t('canvas.aria')}
-          onPointerDown={(event) => {
-            if (beginPendingGradientEdit(event)) return
-            if (gradientPending() && session.tool === 'fill' && session.fillKind === 'gradient' && event.pointerType !== 'touch' && event.button !== 1 && !event.ctrlKey && !event.metaKey && !inputRef.current.spaceHeld) {
-              event.preventDefault()
-              return
-            }
-            if (event.pointerType === 'touch' || event.ctrlKey || event.metaKey || (event.pointerType === 'pen' && tabletPreferences.api === 'disabled') || !tweenPreviewDrag.pointerDown(event)) pointerDown(event)
-            rememberPaintedDrag(inputRef.current.drag, session.tool)
-          }}
-          onPointerMove={onCanvasPointerMove}
-          onPointerUp={(event) => { if (endPendingGradientEdit(event)) return; rememberPaintedDrag(inputRef.current.drag, session.tool); if (!tweenPreviewDrag.pointerUp(event)) pointerUp(event) }}
-          onPointerCancel={(event) => { if (cancelPendingGradientEdit(event)) return; if (!tweenPreviewDrag.pointerCancel(event)) pointerCancel(event) }}
-          onLostPointerCapture={(event) => { if (!cancelPendingGradientEdit(event) && !tweenPreviewDrag.pointerCancel(event)) pointerLostCapture(event) }}
-          onDoubleClick={quickSelectCell}
+          {...orderedPointers}
           onPointerLeave={pointerLeave}
           onPointerEnter={pointerEnter}
           onContextMenu={(event) => event.preventDefault()}

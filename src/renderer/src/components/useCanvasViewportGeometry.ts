@@ -1,3 +1,4 @@
+import { canvasReplayFor } from './canvas-replay-context'
 import { CANVAS_VIEWPORT_EVENT } from './canvas-viewport-events'
 import { isWorkspaceResizing, onWorkspaceResizeEnd, recordWorkspaceResizeStage } from './workspace-resize'
 import { useEffect, useRef } from 'react'
@@ -59,7 +60,8 @@ export function useCanvasViewportGeometry(ports: Ports) {
 
   const stageSizeScaleRef = useRef(ports.interfaceScale)
 
-  const stageBounds = (): DOMRect => ports.stageRef.current?.getBoundingClientRect() ?? ports.canvasRef.current?.getBoundingClientRect() ?? new DOMRect()
+  const replay = () => canvasReplayFor(ports.storedSession.document.id)
+  const stageBounds = (): DOMRect => replay()?.bounds ?? ports.stageRef.current?.getBoundingClientRect() ?? ports.canvasRef.current?.getBoundingClientRect() ?? new DOMRect()
 
   const cacheStageDisplaySize = (width: number, height: number): { width: number; height: number } => {
     const displaySize = { width: Math.max(0, width), height: Math.max(0, height) }
@@ -78,7 +80,7 @@ export function useCanvasViewportGeometry(ports: Ports) {
   }
 
   const stageSize = (): { width: number; height: number } => {
-    const cached = stageSizeRef.current
+    const cached = replay()?.size ?? stageSizeRef.current
     if (cached.width > 0 && cached.height > 0 && stageSizeScaleRef.current === ports.interfaceScale) return cached
     const bounds = stageBounds()
     return cacheStageDisplaySize(bounds.width, bounds.height)
@@ -237,7 +239,7 @@ export function useCanvasViewportGeometry(ports: Ports) {
 
   const unrotatedStagePoint = (clientX: number, clientY: number): Point => {
     const size = stageSize()
-    const view = ports.liveViewRef.current
+    const view = replay()?.view ?? ports.liveViewRef.current
     const pivot = viewRotationPivot(size.width, size.height, view.panX, view.panY, ports.rotationIndicatorPosition)
     return unrotateViewportPoint(stagePoint(clientX, clientY), pivot, view.rotation)
   }
@@ -250,6 +252,7 @@ export function useCanvasViewportGeometry(ports: Ports) {
   ): { local: Point; repeated: Point; offset: { x: number; y: number } } | null => {
     if (!ports.canvasRef.current) return null
     const size = stageSize()
+    const view = replay()?.view ?? ports.liveViewRef.current
     const viewportPoint = stagePoint(clientX, clientY)
     let repeated = continuous
       ? documentPointFromViewportPointContinuous(
@@ -258,7 +261,7 @@ export function useCanvasViewportGeometry(ports: Ports) {
           size.height,
           ports.session.document.width,
           ports.session.document.height,
-          ports.liveViewRef.current,
+          view,
           ports.rotationIndicatorPosition
         )
       : documentPointFromViewportPoint(
@@ -267,11 +270,11 @@ export function useCanvasViewportGeometry(ports: Ports) {
           size.height,
           ports.session.document.width,
           ports.session.document.height,
-          ports.liveViewRef.current,
+          view,
           ports.rotationIndicatorPosition
         )
-    if (pixelSamplingMode(ports.liveViewRef.current.zoom) === 'hard') {
-      const origin = viewCanvasOrigin(size.width, size.height, ports.session.document.width, ports.session.document.height, ports.liveViewRef.current)
+    if (pixelSamplingMode(view.zoom) === 'hard') {
+      const origin = viewCanvasOrigin(size.width, size.height, ports.session.document.width, ports.session.document.height, view)
       const deviceScale = canvasDisplayDeviceScale(
         ports.canvasRef.current,
         canvasBackingRatioForInterfaceScale(window.devicePixelRatio || 1, ports.interfaceScale)
@@ -280,23 +283,23 @@ export function useCanvasViewportGeometry(ports: Ports) {
       // Converting through document coordinates and multiplying by zoom again
       // can cross an exact device-pixel tie at high zoom due to floating-point
       // round trips, making the brush preview land one row below the pointer.
-      const unrotatedPoint = unrotatedViewportPoint(viewportPoint, size.width, size.height, ports.liveViewRef.current, ports.rotationIndicatorPosition)
+      const unrotatedPoint = unrotatedViewportPoint(viewportPoint, size.width, size.height, view, ports.rotationIndicatorPosition)
       const alignedCanvas = deviceAlignedCanvasPlacement(
         origin.x,
         origin.y,
-        ports.session.document.width * ports.liveViewRef.current.zoom,
-        ports.session.document.height * ports.liveViewRef.current.zoom,
+        ports.session.document.width * view.zoom,
+        ports.session.document.height * view.zoom,
         deviceScale
       )
       repeated = deviceAlignedRepeatedPointAtViewport(unrotatedPoint, alignedCanvas,
-        ports.session.document.width, ports.session.document.height, ports.liveViewRef.current.zoom,
-        deviceScale, ports.liveViewRef.current.tileRepeatMode, continuous)
+        ports.session.document.width, ports.session.document.height, view.zoom,
+        deviceScale, view.tileRepeatMode, continuous)
     }
     const mapped = tileRepeatMappedPointForCopies(
       repeated,
       ports.session.document.width,
       ports.session.document.height,
-      ports.liveViewRef.current.tileRepeatMode ?? 'off',
+      view.tileRepeatMode ?? 'off',
       allowOutsideCopies
     )
     return mapped ? { local: mapped.local, repeated, offset: mapped.offset } : null

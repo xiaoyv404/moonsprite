@@ -450,15 +450,15 @@ export function createAnimationSelectionCommands({ get, set }: WorkspaceCommandC
     }
   }
   return {
-    setActiveAnimationFrame: afterReleasedRaster(get, commands.setActiveAnimationFrame),
-    stepAnimationFrame: afterReleasedRaster(get, commands.stepAnimationFrame),
-    stepLayerSelection: afterReleasedRaster(get, commands.stepLayerSelection),
-    stepAnimationCell: afterReleasedRaster(get, commands.stepAnimationCell),
-    selectAnimationFrame: afterReleasedRaster(get, commands.selectAnimationFrame),
-    selectAnimationCell: afterReleasedRaster(get, commands.selectAnimationCell),
-    selectAnimationMaskCell: afterReleasedRaster(get, commands.selectAnimationMaskCell),
-    selectAnimationMaskRow: afterReleasedRaster(get, commands.selectAnimationMaskRow),
-    selectAnimationCelContent: afterReleasedRaster(get, commands.selectAnimationCelContent),
-    clearAnimationSelection: afterReleasedRaster(get, commands.clearAnimationSelection),
+    setActiveAnimationFrame: afterReleasedRaster(get, commands.setActiveAnimationFrame, state => state.setActiveAnimationFrame),
+    stepAnimationFrame: afterReleasedRaster(get, commands.stepAnimationFrame, state => state.stepAnimationFrame),
+    stepLayerSelection: afterReleasedRaster(get, commands.stepLayerSelection, state => state.stepLayerSelection),
+    stepAnimationCell: afterReleasedRaster(get, commands.stepAnimationCell, state => state.stepAnimationCell),
+    selectAnimationFrame: afterReleasedRaster(get, commands.selectAnimationFrame, state => state.selectAnimationFrame),
+    selectAnimationCell: afterReleasedRaster(get, commands.selectAnimationCell, state => state.selectAnimationCell),
+    selectAnimationMaskCell: afterReleasedRaster(get, commands.selectAnimationMaskCell, state => state.selectAnimationMaskCell),
+    selectAnimationMaskRow: afterReleasedRaster(get, commands.selectAnimationMaskRow, state => state.selectAnimationMaskRow),
+    selectAnimationCelContent: afterReleasedRaster(get, commands.selectAnimationCelContent, state => state.selectAnimationCelContent),
+    clearAnimationSelection: afterReleasedRaster(get, commands.clearAnimationSelection, state => state.clearAnimationSelection),
   }
 }

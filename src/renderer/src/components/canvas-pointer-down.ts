@@ -1,3 +1,4 @@
+import { canvasInputWorkspace } from './canvas-replay-context'
 import { createCanvasSamplingStart } from './canvas-sampling-start'
 import { createCanvasRasterStart } from './canvas-raster-start'
 import { createNavigationCanvasInput } from './canvas-input-navigation'
@@ -213,7 +214,7 @@ export function createCanvasPointerDown(ports: Ports) {
     syncHeldShortcutModifiers(event.nativeEvent)
     event.currentTarget.tabIndex = -1
     event.currentTarget.focus({ preventScroll: true })
-    const state = useWorkspace.getState()
+    const state = canvasInputWorkspace(session.document.id)
     if (zoomPreviewStartRef.current) finishZoomPreview()
     // View-only navigation belongs to the pointed canvas. Activating another
     // document here refreshes every editor panel before the first pan frame.

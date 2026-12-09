@@ -1,23 +1,12 @@
 import { createWorkspaceServices } from './workspace-services'
 import { createWorkspaceRecording } from './workspace-recording'
 import { create } from 'zustand'
+import type { DocumentSession } from './workspace-types'
 import { loadColorRolePreferences } from '@/core/color-role-preferences'
 import { touchMetadata } from './workspace-session'
 import type { WorkspaceState } from './workspace-state'
-import { createWorkspaceSessionCommands } from './workspace-commands-session'
-import { createWorkspaceSliceCommands } from './workspace-commands-slice'
-import { createWorkspaceToolCommands } from './workspace-commands-tool'
-import { createWorkspaceColorCommands } from './workspace-commands-color'
-import { createWorkspaceViewSelectionCommands } from './workspace-commands-view-selection'
-import { createWorkspaceHistoryCommands } from './workspace-commands-history'
-import { createWorkspaceTilemapCommands } from './workspace-commands-tilemap'
-import { createWorkspaceFreeTileCommands } from './workspace-commands-free-tile'
-import { createWorkspaceAnimationCommands } from './workspace-commands-animation'
-import { createWorkspaceLayerCommands } from './workspace-commands-layer'
-import { createWorkspaceClipboardCommands } from './workspace-commands-clipboard'
-import { createWorkspaceDocumentIoCommands } from './workspace-commands-document-io'
-import { createWorkspaceRecoveryCommands } from './workspace-commands-recovery'
-import { createWorkspaceUiCommands } from './workspace-commands-ui'
+import { createWorkspaceCommands } from './workspace-command-factory'
+import { registerDocumentCommandFactory } from './workspace-document-commands'
 
 export type { ExportOptions, SaveAsOptions } from './document-file-service'
 export type { SpriteSheetExportOptions } from '@/core/sprite-sheet'
@@ -40,6 +29,22 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     set({ sessions: [...sessions] })
   }, message => set({ message }))
   const context = { get, set, recording, services: createWorkspaceServices() }
+  const byDocument = new WeakMap<DocumentSession['document'], () => WorkspaceState>()
+  registerDocumentCommandFactory(id => {
+    const document = get().sessions.find(item => item.document.id === id)?.document
+    if (!document) throw new Error('Document closed before canvas input was applied')
+    const cached = byDocument.get(document)
+    if (cached) return cached()
+    const read = (): WorkspaceState => ({ ...get(), ...commands, activeId: id })
+    const commands = createWorkspaceCommands({ ...context, get: read, set(update) {
+      const result = typeof update === 'function' ? update(read()) : update
+      // Canvas commands publish source document changes without switching tabs.
+      const { activeId: _requestedId, ...changes } = result
+      set(changes)
+    } })
+    byDocument.set(document, read)
+    return read()
+  })
   return {
     sessions: [],
     activeId: null,
@@ -50,19 +55,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     saveProgress: null,
     dialog: null,
     recoveryRecords: [],
-    ...createWorkspaceSessionCommands(context),
-    ...createWorkspaceSliceCommands(context),
-    ...createWorkspaceToolCommands(context),
-    ...createWorkspaceColorCommands(context),
-    ...createWorkspaceViewSelectionCommands(context),
-    ...createWorkspaceHistoryCommands(context),
-    ...createWorkspaceTilemapCommands(context),
-    ...createWorkspaceFreeTileCommands(context),
-    ...createWorkspaceAnimationCommands(context),
-    ...createWorkspaceLayerCommands(context),
-    ...createWorkspaceClipboardCommands(context),
-    ...createWorkspaceDocumentIoCommands(context),
-    ...createWorkspaceRecoveryCommands(context),
-    ...createWorkspaceUiCommands(context)
+    ...createWorkspaceCommands(context)
   }
 })

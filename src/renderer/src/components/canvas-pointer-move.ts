@@ -1,3 +1,4 @@
+import { canvasInputWorkspace } from './canvas-replay-context'
 import { createCanvasSymmetryMove } from './canvas-symmetry-move'
 import { createCanvasAutoPan } from './canvas-auto-pan'
 import { createCanvasQuickSamplingMove } from './canvas-quick-sampling-move'
@@ -286,7 +287,7 @@ export function createCanvasPointerMove(ports: Ports) {
       scheduleDraw()
       return 'hover-redraw'
     }
-    const state = useWorkspace.getState()
+    const state = canvasInputWorkspace(session.document.id)
     const previousPoint = drag.last
     if (drag.kind === 'brush-size' && drag.startClient) {
       drag.last = point

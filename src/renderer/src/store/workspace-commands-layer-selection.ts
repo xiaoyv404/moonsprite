@@ -260,11 +260,11 @@ export function createLayerSelectionCommands({ get, set }: WorkspaceCommandConte
   }
   return {
     ...commands,
-    selectLayer: afterReleasedRaster(get, commands.selectLayer),
-    selectMoveToolLayer: afterReleasedRaster(get, commands.selectMoveToolLayer),
-    activateLayerForCanvas: afterReleasedRaster(get, commands.activateLayerForCanvas),
-    selectGroup: afterReleasedRaster(get, commands.selectGroup),
-    selectLayerRows: afterReleasedRaster(get, commands.selectLayerRows),
-    clearLayerSelection: afterReleasedRaster(get, commands.clearLayerSelection),
+    selectLayer: afterReleasedRaster(get, commands.selectLayer, state => state.selectLayer),
+    selectMoveToolLayer: afterReleasedRaster(get, commands.selectMoveToolLayer, state => state.selectMoveToolLayer),
+    activateLayerForCanvas: afterReleasedRaster(get, commands.activateLayerForCanvas, state => state.activateLayerForCanvas),
+    selectGroup: afterReleasedRaster(get, commands.selectGroup, state => state.selectGroup),
+    selectLayerRows: afterReleasedRaster(get, commands.selectLayerRows, state => state.selectLayerRows),
+    clearLayerSelection: afterReleasedRaster(get, commands.clearLayerSelection, state => state.clearLayerSelection),
   }
 }

@@ -1,3 +1,4 @@
+import { pendingRasterEditsDone } from '@/core/pending-solid-fill'
 import type { MoonSpriteApi } from '@shared/types-platform'
 import type { RecoveryRecord } from '@shared/types-files'
 import type { SpriteDocument } from '@shared/types-document'
@@ -103,6 +104,12 @@ export class RecoveryService {
       diagnostic?.mark('recording-persist-start')
       await prepareLocalTimelapseSave(document, api)
       ;({ revision, contentRevision } = target.currentRevisions?.() ?? target)
+      // A gesture may have started while local recording frames were flushed.
+      // Its progressive pixel patches do not yet have a committed revision.
+      if (pendingRasterEditsDone(document.id)) {
+        diagnostic?.finish('ok', { skipped: true, reason: 'pending-raster-edit' })
+        return
+      }
       const start = diagnostic ? performance.now() : 0
       const snapshot = import.meta.env.VITE_MOONSPRITE_TILED_RASTER === '1' ? captureRecoveryDocument(document) : null
       const input = snapshot ?? document, name = input.name

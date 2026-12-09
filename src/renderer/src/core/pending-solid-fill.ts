@@ -1,68 +1,126 @@
-// A document can be visible in several canvas panes. All of its pending bucket
-// clicks and history commands share the same order, including after pointerup.
+// A document can be visible in several canvas panes. Serialize background pixel
+// edits and the history commands that depend on their published pixels.
 interface PendingAction {
+  kind: 'fill' | 'stroke' | 'gesture' | 'history'
   owner?: object
   controller: AbortController
   run: (signal: AbortSignal) => Promise<void> | void
-}
-interface FillQueue {
-  actions: PendingAction[]
   onError: (error: unknown) => void
-  executingHistory: boolean
-  done?: Promise<void>
 }
-const queues = new Map<string, FillQueue>()
+interface EditQueue {
+  actions: PendingAction[]
+  executingHistory: boolean
+  done: Promise<void>
+}
+const queues = new Map<string, EditQueue>()
 
-async function drain(id: string, queue: FillQueue): Promise<void> {
+const dispatchScopes = new Map<string, (action: PendingAction) => void>()
+
+async function execute(action: PendingAction): Promise<void> {
+  try {
+    if (!action.controller.signal.aborted) await action.run(action.controller.signal)
+  } catch (error) {
+    action.onError(error)
+  }
+}
+
+async function drain(id: string, queue: EditQueue): Promise<void> {
   try {
     while (queue.actions.length) {
-      const action = queue.actions[0]
-      try {
-        if (!action.controller.signal.aborted) await action.run(action.controller.signal)
-      } catch (error) {
-        queue.onError(error)
-      } finally {
-        queue.actions.shift()
-      }
+      await execute(queue.actions[0])
+      queue.actions.shift()
     }
   } finally {
     queues.delete(id)
   }
 }
 
-export function enqueueSolidFill(id: string, owner: object, run: PendingAction['run'], onError: FillQueue['onError'] = console.error): AbortController {
-  const action = { owner, controller: new AbortController(), run }
+function reportErrorsFor(id: string): PendingAction['onError'] {
+  return queues.get(id)?.actions[0]?.onError ?? console.error
+}
+
+export function hasPendingRasterStroke(id: string): boolean {
+  return queues.get(id)?.actions.some(action => (action.kind === 'stroke' || action.kind === 'gesture') && !action.controller.signal.aborted) === true
+}
+
+function enqueue(id: string, action: PendingAction): AbortController {
+  const dispatch = dispatchScopes.get(id)
+  if (dispatch && (action.kind === 'stroke' || action.kind === 'fill')) {
+    dispatch(action)
+    return action.controller
+  }
   const queue = queues.get(id)
   if (queue) queue.actions.push(action)
   else {
-    const next: FillQueue = { actions: [action], executingHistory: false, onError }
+    // Publish the barrier before starting the first action: it may dispatch a
+    // synchronous workspace notification that itself requests save or undo.
+    let resolve!: () => void
+    const done = new Promise<void>(settle => { resolve = settle })
+    const next = { actions: [action], executingHistory: false, done }
     queues.set(id, next)
-    next.done = drain(id, next)
+    void drain(id, next).finally(resolve)
   }
   return action.controller
 }
 
-/** Resolves when every queued command has completed, failed with feedback, or been cancelled. */
-export function pendingSolidFillsDone(id: string): Promise<void> | null {
+export function enqueueSolidFill(id: string, owner: object, run: PendingAction['run'], onError: PendingAction['onError'] = reportErrorsFor(id)): AbortController {
+  return enqueue(id, { kind: 'fill', owner, run, onError, controller: new AbortController() })
+}
+
+export function enqueueRasterStroke(id: string, owner: object, run: PendingAction['run'], onError: PendingAction['onError'] = reportErrorsFor(id)): AbortController {
+  return enqueue(id, { kind: 'stroke', owner, run, onError, controller: new AbortController() })
+}
+
+/** Reserve the pointer's position relative to history commands at physical down.
+ * Raster work started by its delayed dispatch belongs to the same reservation. */
+export function enqueueRasterGesture(id: string, owner: object,
+  run: (signal: AbortSignal, dispatch: <T>(callback: () => T) => T) => void | Promise<void>,
+  onError: PendingAction['onError'] = reportErrorsFor(id)): AbortController {
+  const controller = new AbortController()
+  return enqueue(id, { kind: 'gesture', owner, controller, onError, run: async signal => {
+    let children: Promise<void> | undefined
+    const spawn = (child: PendingAction) => {
+      const abort = () => child.controller.abort()
+      if (signal.aborted) abort()
+      else signal.addEventListener('abort', abort, { once: true })
+      const start = () => execute(child).finally(() => signal.removeEventListener('abort', abort))
+      children = children ? children.then(start) : start()
+    }
+    const dispatch = <T>(callback: () => T): T => {
+      const previous = dispatchScopes.get(id)
+      dispatchScopes.set(id, spawn)
+      try { return callback() } finally {
+        if (previous) dispatchScopes.set(id, previous)
+        else dispatchScopes.delete(id)
+      }
+    }
+    try { await run(signal, dispatch) } finally { await children }
+  } })
+}
+
+/** Resolves when all edits and deferred commands in the document have settled. */
+export function pendingRasterEditsDone(id: string): Promise<void> | null {
   return queues.get(id)?.done ?? null
 }
+
+export const pendingSolidFillsDone = pendingRasterEditsDone
 
 export function cancelPendingSolidFills(id: string, owner?: object): boolean {
   const queue = queues.get(id)
   if (!queue) return false
   let cancelled = false
   for (const action of queue.actions) {
-    if (owner && action.owner !== owner) continue
+    if (action.kind !== 'fill' || (owner && action.owner !== owner)) continue
     action.controller.abort()
     cancelled = true
   }
   return cancelled
 }
 
-export function deferSolidFillHistory(id: string, command: () => void): boolean {
+export function deferRasterHistory(id: string, command: () => void): boolean {
   const queue = queues.get(id)
   if (!queue || queue.executingHistory || !queue.actions.some(action => !action.controller.signal.aborted)) return false
-  queue.actions.push({ controller: new AbortController(), run: () => {
+  enqueue(id, { kind: 'history', controller: new AbortController(), onError: reportErrorsFor(id), run: () => {
     queue.executingHistory = true
     try { command() } finally { queue.executingHistory = false }
   } })

@@ -1,4 +1,4 @@
-import { pendingSolidFillsDone } from '@/core/pending-solid-fill'
+import { pendingRasterEditsDone } from '@/core/pending-solid-fill'
 import type { DocumentSession } from './workspace-types'
 
 export type DocumentCloseChoice = 'cancel' | 'discard' | 'save'
@@ -46,8 +46,8 @@ export function createApplicationCloseCoordinator(ports: ApplicationClosePorts):
       await ports.prepare()
       if (!await ports.waitForSaves()) return
       for (const session of ports.sessions()) {
-        const fills = pendingSolidFillsDone(session.document.id)
-        if (fills) await fills
+        const edits = pendingRasterEditsDone(session.document.id)
+        if (edits) await edits
         if (ports.resolvePending && !await ports.resolvePending(session)) return
       }
       // Flush before the dirty check: a produced frame that has not finished
@@ -66,7 +66,7 @@ export function createApplicationCloseCoordinator(ports: ApplicationClosePorts):
       await ports.waitForDocumentCloses()
       if (!await ports.waitForSaves()) return
       const hasUnsavedChanges = (): boolean => ports.sessions().some(session =>
-        pendingSolidFillsDone(session.document.id) !== null || (session.document.dirty && discardedRevisions.get(session) !== session.revision))
+        pendingRasterEditsDone(session.document.id) !== null || (session.document.dirty && discardedRevisions.get(session) !== session.revision))
       if (hasUnsavedChanges()) return
       for (const session of ports.sessions()) {
         if (discardedRevisions.get(session) === session.revision && session.recoveryOriginId === null) {

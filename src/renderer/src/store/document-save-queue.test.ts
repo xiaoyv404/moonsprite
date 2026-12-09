@@ -1,5 +1,10 @@
 import { expect, it, vi } from 'vitest'
 import { createDocument } from '@/core/document'
+import { enqueueRasterStroke } from '@/core/pending-solid-fill'
+import { decodeProject } from '@/core/project-format'
+import { readSurfacePackedRegion } from '@/core/runtime-raster'
+import { paintBrush } from '@/core/tools-brush'
+import { beginPixelEdit } from '@/core/history'
 import { encodePng } from '@/core/png-encode'
 import type { MoonSpriteApi } from '@shared/types-platform'
 import { saveDocumentFile } from './document-file-service'
@@ -60,6 +65,30 @@ it('keeps Save As separate from a pending ordinary save', async () => {
   await first
   expect((await copy)?.filePath).toBe('D:/save-copy.moonsprite')
   expect(f.write).toHaveBeenCalledTimes(2)
+})
+
+it('encodes the final pixel if a queued stroke starts while Save As selects a filename', async () => {
+  const { request, document, edit } = fixture()
+  let finish!: () => void
+  let output!: Uint8Array
+  const bridge = { ...request.api,
+    async saveProject() {
+      enqueueRasterStroke(document.id, {}, async () => {
+        await new Promise<void>(resolve => { finish = resolve })
+        const layer = document.layers[0]
+        paintBrush(document, layer, beginPixelEdit(layer.id), 1, 1, 1, { r: 255, g: 0, b: 0, a: 255 }, 'square')
+        edit()
+      })
+      return { canceled: false, filePath: 'copy.moonsprite' }
+    },
+    async writeBinaryAtomic(_path: string, data: Uint8Array) { output = data }
+  }
+  const saving = saveDocumentFile({ ...request, api: bridge, saveAs: true })
+  await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+  expect(output).toBeUndefined()
+  finish()
+  expect((await saving)?.revision).toBe(2)
+  expect(readSurfacePackedRegion(decodeProject(output).layers[0], 1, 1, 1, 1)[0]).toBe(0xff0000ff)
 })
 
 it('retries after a failed pending write', async () => {

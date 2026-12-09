@@ -1,4 +1,4 @@
-import { deferSolidFillHistory } from '@/core/pending-solid-fill'
+import { deferRasterHistory } from '@/core/pending-solid-fill'
 import { pendingGradientFor } from '@/core/canvas-gradient-confirmation'
 import { publishEditorEvent } from '@/core/extension-editor-events'
 import { workspaceCommandRuntime } from './workspace-command-runtime'
@@ -492,7 +492,7 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
       }
       if (session) flushViewPreview(session.document.id)
       session = activeSession(get())
-      if (session && deferSolidFillHistory(session.document.id, () => { if (get().activeId === session?.document.id) get().undo() })) return
+      if (session && deferRasterHistory(session.document.id, () => { if (get().activeId === session?.document.id) get().undo() })) return
       if (session && consumeCanvasResizePreviewHistory(session.document.id, 'undo')) return
       if (session && consumePendingCanvasGestureHistory(session.document.id, 'undo')) return
       if (session?.pendingPaste?.restoredFromDeselect) session.pendingPaste = null
@@ -567,7 +567,7 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
       }
       if (session) flushViewPreview(session.document.id)
       session = activeSession(get())
-      if (session && deferSolidFillHistory(session.document.id, () => { if (get().activeId === session?.document.id) get().redo() })) return
+      if (session && deferRasterHistory(session.document.id, () => { if (get().activeId === session?.document.id) get().redo() })) return
       if (session && consumeCanvasResizePreviewHistory(session.document.id, 'redo')) return
       if (session?.textBoxTransform) get().cancelTextBoxTransform()
       session = activeSession(get())
@@ -621,6 +621,7 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
       }
       if (consumeCanvasResizePreviewHistory(initial.document.id, position < initial.history.position ? 'undo' : 'redo')) return
       const documentId = initial.document.id
+      if (deferRasterHistory(documentId, () => { if (get().activeId === documentId) get().setHistoryPosition(position) })) return
       const target = Math.max(0, Math.min(initial.history.length, Math.trunc(position)))
       if (!workspaceCommandRuntime.isApplyingDeferredProjectRollbackHistory && historyPositionIncludesProjectRollback(initial.history.timeline.entries, initial.history.position, target)) {
         deferProjectRollbackHistoryChange(() => {

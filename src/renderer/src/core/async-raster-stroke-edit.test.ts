@@ -4,12 +4,16 @@ import { createDocument } from './document-model'
 import { beginPixelEdit } from './history'
 import { withPackedRasterPointEdit } from './raster-packed-edit'
 import { assignRasterStorage, readSurfacePackedLocal, shareRasterSurface } from './runtime-raster'
+import { initializeBlankTiledSurface } from './raster-storage/surface'
 
 afterEach(() => vi.unstubAllEnvs())
 
 it.each(['0', '1'])('rolls back the original cel after the layer is rebound (tiled=%s)', tiled => {
-  vi.stubEnv('VITE_MOONSPRITE_TILED_RASTER', tiled)
   const document = createDocument('Stroke', 16, 16, 'rgba'), layer = document.layers[0]
+  if (tiled === '1') {
+    initializeBlankTiledSurface(layer)
+    assignRasterStorage(document.animation!.cels[0].surface!, layer)
+  }
   const previous = shareRasterSurface(layer), edit = beginPixelEdit(layer.id)
   const journal = createRasterStrokeEdit(document, layer, edit)
   const color = 0xff112233

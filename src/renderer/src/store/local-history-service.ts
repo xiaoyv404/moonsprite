@@ -326,7 +326,7 @@ const replaceDocument = (target: SpriteDocument, source: SpriteDocument): void =
   }
   const targetRecord = target as unknown as Record<string, unknown>
   const restored = cloneDocument(source)
-  if (import.meta.env.VITE_MOONSPRITE_TILED_RASTER === '1') installDecodedPublications(packDecodedPublications(restored))
+  installDecodedPublications(packDecodedPublications(restored))
   for (const key of Object.keys(targetRecord)) delete targetRecord[key]
   Object.assign(targetRecord, restored, runtimeIdentity)
   target.layers.forEach((layer, index) => setLayerStorageOrigin(layer, getLayerStorageOrigin(source.layers[index])))

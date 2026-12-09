@@ -129,8 +129,7 @@ export const processDocumentDecodeRequest = (
 
     if (reportProgress) postMessage({ id, progress: compositeSnapshot ? 0.9 : 1 }, [])
     const response = { id, document, rasterBounds, ...(droppedTimelapseFrames.length > 0 ? { droppedTimelapseFrames } : {}), ...(compositeSnapshot ? { initialCompositePending: true } : {}) }
-    const message = project && import.meta.env.VITE_MOONSPRITE_TILED_RASTER === '1'
-      ? { ...response, publications: packDecodedPublications(document) } : response
+    const message = project ? { ...response, publications: packDecodedPublications(document) } : response
     postMessage(message, collectTransferables(message))
     if (!compositeSnapshot) return
     const snapshot = compositeSnapshot

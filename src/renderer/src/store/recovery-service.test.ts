@@ -6,8 +6,8 @@ import { createDocument } from '@/core/document'
 import { activateAnimationFrame, duplicateAnimationFrame, linkAnimationFrameCels, resolveAnimationCel } from '@/core/animation'
 import { beginPixelEdit } from '@/core/history'
 import { paintBrush } from '@/core/tools-brush'
-import { readSurfacePackedRegion } from '@/core/runtime-raster'
-import { publishedRaster } from '@/core/raster-storage/surface'
+import { assignRasterStorage, readSurfacePackedRegion } from '@/core/runtime-raster'
+import { initializeBlankTiledSurface, publishedRaster } from '@/core/raster-storage/surface'
 import { decodeProject, encodeProject } from '@/core/project-format'
 import { RecoveryService } from './recovery-service'
 import { configureRuntimeDiagnostics, setRuntimeDiagnosticCollection, type RuntimeDiagnosticEvent } from '@/core/runtime-diagnostics'
@@ -22,7 +22,6 @@ const api = (changes: Partial<MoonSpriteApi> = {}): MoonSpriteApi => ({
 
 describe('recovery service', () => {
   it.each(['rgba', 'indexed'] as const)('captures one %s revision across drawing, frame switches and subsequent recovery', async format => {
-    vi.stubEnv('VITE_MOONSPRITE_TILED_RASTER', '1')
     let resume!: () => void, captured!: () => void
     const boundary = new Promise<void>(resolve => { captured = resolve })
     vi.stubGlobal('scheduler', { yield: vi.fn().mockImplementationOnce(() => {
@@ -30,6 +29,8 @@ describe('recovery service', () => {
     }).mockResolvedValue(undefined) })
     try {
       const w = 132, h = 69, document = createDocument('at capture', w, h, format), layer = document.layers[0]
+      initializeBlankTiledSurface(layer)
+      assignRasterStorage(document.animation!.cels[0].surface!, layer)
       const timeline = document.animation!, root = timeline.activeFrameId
       const stamp = (x: number, y: number, id: number) => paintBrush(document, layer, beginPixelEdit(layer.id), x, y, 5, document.palette.find(e => e.id === id)!.color, 'square')
       stamp(128, 65, 1)

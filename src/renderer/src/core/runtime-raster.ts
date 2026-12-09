@@ -171,6 +171,24 @@ export function installDecodedPublication(surface: RasterSurface, version: Tiled
   bindDecodedPublication(surface, version)
 }
 
+/** Pack an immutable publication into the sparse transfer form read-only
+ * consumers already accept. Never touches the published pixels. */
+export function sparseRuntimeForPublication(version: TiledRaster): RuntimeRasterTiles {
+  const { width, height, format, tileSize } = version
+  const tiles = [...version.tiles()]
+  const data = new Uint8Array(tiles.reduce((total, tile) => total + tile.byteLength, 0))
+  const tileOffsets = new Int32Array(Math.ceil(width / tileSize) * Math.ceil(height / tileSize))
+  let offset = 0
+  for (const tile of tiles) {
+    const words = version.copyTile(tile.index)
+    if (!words) continue
+    tileOffsets[tile.index] = offset + 1
+    data.set(new Uint8Array(words.buffer, words.byteOffset, words.byteLength), offset)
+    offset += tile.byteLength
+  }
+  return { kind: 'sparse-tiles-v1', format, width, height, tileSize, tileOffsets, data }
+}
+
 /** Build a private tiled version in bounded batches, then switch all live
  * aliases together. Cancellation before adoption leaves the lazy source intact. */
 export function prepareRasterStrokePublication(layer: RasterSurface, signal: AbortSignal, current: () => boolean): Promise<void> | undefined {
@@ -444,6 +462,41 @@ export const readSurfaceRgbaRegion = (surface: RasterSurface, x: number, y: numb
     output.set(surface.pixels.subarray(sourceOffset, sourceOffset + (right - left) * 4), targetOffset)
   }
   return output
+}
+
+/** Visibility of one tile in every storage form. Dense, lazy and published
+ * layers answer without allocating a full bitmap or demoting a publication. */
+export const layerTileHasVisiblePixels = (
+  surface: RasterSurface, tileX: number, tileY: number, tileSize: number,
+  opaquePaletteIds?: ReadonlySet<number>, opaqueLookup?: Uint8Array
+): boolean => {
+  if (tileSize === runtimeRasterForSurface(surface)?.tileSize) {
+    const runtime = runtimeTileHasVisiblePixels(surface, tileX, tileY, opaquePaletteIds)
+    if (runtime !== null) return runtime
+  }
+  const columns = Math.ceil(surface.width / tileSize)
+  const fromX = tileX * tileSize, fromY = tileY * tileSize
+  const toX = Math.min(surface.width, fromX + tileSize), toY = Math.min(surface.height, fromY + tileSize)
+  const version = publishedRaster(surface)
+  const accepts = (word: number) => opaqueLookup ? opaqueLookup[word] === 1 : Boolean(opaquePaletteIds?.has(word))
+  if (version && tileSize === version.tileSize) {
+    const index = tileY * columns + tileX
+    return surface.format === 'rgba'
+      ? version.tileHasWord(index, word => (word >>> 24) !== 0)
+      : version.tileHasWord(index, accepts)
+  }
+  for (let y = fromY; y < toY; y += 1) {
+    if (surface.format === 'rgba') {
+      for (let index = (y * surface.width + fromX) * 4 + 3, end = (y * surface.width + toX) * 4; index < end; index += 4) {
+        if (surface.pixels[index] > 0) return true
+      }
+    } else {
+      for (let index = y * surface.width + fromX, end = y * surface.width + toX; index < end; index += 1) {
+        if (accepts(surface.pixels[index])) return true
+      }
+    }
+  }
+  return false
 }
 
 export const runtimeTileHasVisiblePixels = (surface: RasterSurface, tileX: number, tileY: number, opaquePaletteIds?: ReadonlySet<number>): boolean | null => {

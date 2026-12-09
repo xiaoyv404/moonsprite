@@ -1,8 +1,33 @@
 import type { SpriteDocument } from '@shared/types-document'
-import { prepareRuntimeRasterDocumentForTransfer, shareRasterSurface } from './runtime-raster'
+import type { AnimationCelSurface } from '@shared/types-animation'
+import { prepareRuntimeRasterDocumentForTransfer, shareRasterSurface, sparseRuntimeForPublication } from './runtime-raster'
+import { forgetTiledBinding, publishedRaster } from './raster-storage/surface'
 import type { RuntimeRasterTiles } from '@shared/types-raster'
 
 type RasterPixels = Uint8ClampedArray | Uint32Array
+
+const blankPixels = (format: AnimationCelSurface['format']): RasterPixels =>
+  format === 'rgba' ? new Uint8ClampedArray(0) : new Uint32Array(0)
+
+const transferSurfaces = (document: SpriteDocument): AnimationCelSurface[] => [
+  ...document.layers,
+  ...(document.animation?.cels.flatMap(cel => cel.surface ? [cel.surface] : []) ?? []),
+  ...(document.animation?.layerMasks?.map(entry => entry.mask) ?? []),
+  ...(document.animation?.groupMasks?.map(entry => entry.mask) ?? [])
+]
+
+/** Give every published wrapper the sparse form its worker already reads.
+ * Structured clone would otherwise invoke the pixels getter, allocating the
+ * whole bitmap and demoting the live owner to legacy dense storage. */
+const detachPublishedRasters = (document: SpriteDocument): void => {
+  for (const surface of transferSurfaces(document)) {
+    const version = publishedRaster(surface)
+    if (!version) continue
+    forgetTiledBinding(surface)
+    surface.pixels = blankPixels(surface.format)
+    surface.runtimeRaster = sparseRuntimeForPublication(version)
+  }
+}
 
 /** Copy surface wrappers only; postMessage takes the sole pixel snapshot.
  * Preparing the live document would remove its lazy accessors. Preparing these
@@ -34,6 +59,7 @@ export const projectDocumentForWorkerTransfer = (document: SpriteDocument): Spri
  * copied, then ownership of those copies moves to the encode worker.
  */
 export const projectDocumentTransferables = (document: SpriteDocument): Transferable[] => {
+  detachPublishedRasters(document)
   const bufferCopies = new Map<ArrayBuffer, ArrayBuffer>()
   const pixelCopies = new Map<object, RasterPixels>()
   const runtimeCopies = new Map<RuntimeRasterTiles, RuntimeRasterTiles>()

@@ -2,7 +2,8 @@ import type { PaletteEntry } from '@shared/types-color'
 import type { RasterLayer } from '@shared/types-layer'
 import type { SelectionMask } from '@shared/types-selection'
 import { cachedRasterContentBounds } from './document-model'
-import { lazyRuntimeRasterForSurface, rasterStorageIdentity } from './runtime-raster'
+import { lazyRuntimeRasterForSurface, rasterStorageIdentity, sparseRuntimeForPublication } from './runtime-raster'
+import { publishedRaster } from './raster-storage/surface'
 import { cooperativeCopy } from './cooperative-copy'
 import type { MagicWandOperation } from './magic-wand-operation'
 
@@ -85,7 +86,10 @@ export class MagicWandWorkerClient {
     if (!worker) return
     const epoch = this.epoch
     const valid = () => epoch === this.epoch
-    const runtime = lazyRuntimeRasterForSurface(layer)
+    const published = publishedRaster(layer)
+    // A published layer is already tile-stored: send the same sparse form the
+    // worker consumes for file-decoded rasters instead of materializing pixels.
+    const runtime = lazyRuntimeRasterForSurface(layer) ?? (published ? sparseRuntimeForPublication(published) : null)
     const contentBounds = cachedRasterContentBounds(layer, palette)
     const crop = !runtime && contentBounds !== undefined ? contentBounds : undefined
     // Animation frame switches intentionally do not increment contentRevision.

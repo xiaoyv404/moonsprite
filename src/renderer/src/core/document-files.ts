@@ -157,7 +157,7 @@ const decodeStructuredDocumentFile = (data: Uint8Array, filePath: string, onProg
       : suffix === 'psd'
         ? decodePsd(data, fileName.replace(/\.psd$/i, ''), onProgress)
       : decodePng(data, fileName.replace(/\.png$/i, ''))
-  if (isMoonSpriteProjectPath(filePath) && import.meta.env.VITE_MOONSPRITE_TILED_RASTER === '1') installDecodedPublications(packDecodedPublications(document))
+  if (isMoonSpriteProjectPath(filePath)) installDecodedPublications(packDecodedPublications(document))
   onProgress?.(1)
   document.filePath = isMoonSpriteProjectPath(filePath) && !backup ? filePath : null
   document.sourceFilePath = backup ? undefined : filePath

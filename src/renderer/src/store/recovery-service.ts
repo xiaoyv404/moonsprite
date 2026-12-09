@@ -111,7 +111,7 @@ export class RecoveryService {
         return
       }
       const start = diagnostic ? performance.now() : 0
-      const snapshot = import.meta.env.VITE_MOONSPRITE_TILED_RASTER === '1' ? captureRecoveryDocument(document) : null
+      const snapshot = captureRecoveryDocument(document)
       const input = snapshot ?? document, name = input.name
       if (snapshot) {
         diagnostic?.mark('snapshot-captured', { domain: 'renderer', timing: 'sync', durationMs: performance.now() - start, revision: revision ?? null, contentRevision: contentRevision ?? null })

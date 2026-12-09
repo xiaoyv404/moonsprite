@@ -5,6 +5,7 @@ import type { PropertyCompositeChange } from './layer-property-composite-cache'
 import { normalCompositeLayers } from './document-composite-plan'
 import { compositeBufferWithModeInto } from './document-composite-raster'
 import { lazyRuntimeRasterForSurface, readSurfacePackedLocal } from './runtime-raster'
+import { publishedRaster } from './raster-storage/surface'
 import { packColor } from './raster'
 
 /** Display-resolution sampling for a transient top-layer property preview.
@@ -55,7 +56,7 @@ export class LayerPropertyProjectedPreview {
     packedOutput.fill(0)
     // Read dense RGBA/indexed storage directly, retaining the shared sparse
     // reader for lazy rasters. No full-size layer copies are needed.
-    const dense = !lazyRuntimeRasterForSurface(layer) && layer.pixels.byteOffset % 4 === 0
+    const dense = !lazyRuntimeRasterForSurface(layer) && !publishedRaster(layer) && layer.pixels.byteOffset % 4 === 0
       ? new Uint32Array(layer.pixels.buffer, layer.pixels.byteOffset, layer.pixels.byteLength / 4) : null
     for (let y = 0; y < ys.length; y++) {
       const sy = ys[y] - layer.offsetY

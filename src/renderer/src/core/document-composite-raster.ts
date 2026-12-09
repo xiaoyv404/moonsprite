@@ -6,6 +6,7 @@ import { blendWithMode, blendWithModeInto, TRANSPARENT } from './raster'
 import { acquireCompositeBuffer, releaseCompositeBuffer } from './buffer-pool'
 import { publishedRaster } from './raster-storage/surface'
 import {
+  layerTileHasVisiblePixels,
   lazyRuntimeRasterForSurface,
   readSurfacePackedLocal,
   readSurfacePackedRegion,
@@ -52,7 +53,7 @@ export const compositeNormalLayers = (document: SpriteDocument, layers: readonly
     if (layerRight <= layerLeft || bottom <= top) continue
     const opacity = layer.opacity
     const rowRanges = dense && layer.width * layer.height <= MAX_ROW_RANGE_SCAN_PIXELS ? cache?.rowsFor(layer, document.palette, revision, dirtyRect) : undefined
-    const largeLayerTiles = Boolean(runtime) || (!tiled && !rowRanges && Boolean(cache))
+    const largeLayerTiles = Boolean(runtime) || Boolean(tiled) || (!rowRanges && Boolean(cache))
     const tileSize = runtime?.tileSize ?? (largeLayerTiles ? COMPOSITE_TILE_SIZE : Math.max(layer.width, layer.height))
     const runtimeTileColumns = runtime ? Math.ceil(runtime.width / runtime.tileSize) : 0
     const fromTileX = largeLayerTiles ? Math.floor((layerLeft - layer.offsetX) / tileSize) : 0
@@ -61,9 +62,9 @@ export const compositeNormalLayers = (document: SpriteDocument, layers: readonly
     const toTileY = largeLayerTiles ? Math.floor((bottom - 1 - layer.offsetY) / tileSize) : 0
     for (let tileY = fromTileY; tileY <= toTileY; tileY += 1) for (let tileX = fromTileX; tileX <= toTileX; tileX += 1) {
       if (largeLayerTiles) {
-        const visible = runtime
-          ? runtimeTileHasVisiblePixels(layer, tileX, tileY, runtimeOpaqueIds)
-          : cache!.tileHasVisiblePixels(layer, document.palette, tileX, tileY, tileSize, revision)
+        const visible = runtime ? runtimeTileHasVisiblePixels(layer, tileX, tileY, runtimeOpaqueIds)
+          : cache ? cache.tileHasVisiblePixels(layer, document.palette, tileX, tileY, tileSize, revision)
+          : layerTileHasVisiblePixels(layer, tileX, tileY, tileSize, runtimeOpaqueIds)
         if (!visible) continue
       }
       const tileLeft = layer.offsetX + tileX * tileSize

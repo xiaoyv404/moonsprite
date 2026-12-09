@@ -10,7 +10,9 @@ import type { LayerStyles } from '@shared/types-layer-style'
 import type { SelectionRect } from '@shared/types-selection'
 import type { SpriteDocument } from '@shared/types-document'
 import { packColor } from './raster'
+import { tiledContentIdentity } from './raster-storage/surface'
 import {
+  layerTileHasVisiblePixels,
   lazyRuntimeRasterForSurface,
   rasterStorageIdentity,
   runtimeRasterForSurface,
@@ -538,7 +540,7 @@ export class DocumentCompositeCache {
     if (cached?.contentRevision === contentRevision && !dirtyRect) return cached.ranges
     const ranges = cached?.ranges ?? new Int32Array(layer.height * 2)
     const opaqueIds = layer.format === 'indexed' ? this.opaquePaletteIds(palette, revision) : null
-    const rgbaPixels = layer.format === 'rgba' && !lazyRuntimeRasterForSurface(layer)
+    const rgbaPixels = layer.format === 'rgba' && !lazyRuntimeRasterForSurface(layer) && !tiledContentIdentity(layer)
       ? layer.pixels
       : null
     const visibleAt = (x: number, y: number): boolean => {
@@ -670,28 +672,7 @@ export class DocumentCompositeCache {
     const shift = (tileIndex & 3) * 2
     const cached = (tiles[byteIndex] >>> shift) & 3
     if (cached !== 0) return cached === 2
-    const fromX = tileX * tileSize
-    const fromY = tileY * tileSize
-    const toX = Math.min(layer.width, fromX + tileSize)
-    const toY = Math.min(layer.height, fromY + tileSize)
-    let visible = false
-    if (layer.format === 'rgba') {
-      for (let y = fromY; y < toY && !visible; y += 1) {
-        const end = (y * layer.width + toX) * 4
-        for (let index = (y * layer.width + fromX) * 4 + 3; index < end; index += 4) {
-          if (layer.pixels[index] > 0) { visible = true; break }
-        }
-      }
-    } else {
-      const lookup = opaquePalette!.lookup
-      for (let y = fromY; y < toY && !visible; y += 1) {
-        const end = y * layer.width + toX
-        for (let index = y * layer.width + fromX; index < end; index += 1) {
-          const id = layer.pixels[index]
-          if (lookup ? lookup[id] === 1 : opaqueIds!.has(id)) { visible = true; break }
-        }
-      }
-    }
+    const visible = layerTileHasVisiblePixels(layer, tileX, tileY, tileSize, opaqueIds, opaquePalette?.lookup ?? undefined)
     tiles[byteIndex] |= (visible ? 2 : 1) << shift
     entries.set(key, tiles)
     this.visibleTiles.set(storage, entries)

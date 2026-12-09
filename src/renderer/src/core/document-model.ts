@@ -11,7 +11,7 @@ import { translateCurrent as tr } from './localization'
 import { DEFAULT_PROJECT_DISPLAY_SETTINGS, DEFAULT_PROJECT_STATISTICS, DEFAULT_TIMELAPSE_SETTINGS } from './project-metadata'
 import { addPaletteIdToSlots, normalizePaletteColumns, normalizePaletteSlots, paletteOrderFromSlots, PALETTE_GRID_COLUMNS } from './palette-layout'
 import { assignRasterStorage, cachedRuntimeRasterVisibleBounds, detachRuntimeRaster, installRuntimeRaster, lazyRuntimeRasterForSurface, rasterStorageIdentity, readSurfacePackedLocal, runtimeRasterVisibleBounds, shareRasterSurface } from './runtime-raster'
-import { initializeBlankTiledSurface, publishedRaster } from './raster-storage/surface'
+import { publishedRaster } from './raster-storage/surface'
 import { cloneLayerStyles } from './layer-styles'
 import { backgroundPatternSize, tileBackgroundSurfaceToCanvas } from './background-patterns'
 import { quantizePixelColor } from './pixel-format'
@@ -160,13 +160,10 @@ export const renderLayerMaskRegion = (mask: LayerMask, x: number, y: number, wid
 
 export function createLayer(name: string, width: number, height: number, mode: ColorMode): RasterLayer {
   const common = { id: createId('layer'), name, description: '', visible: true, locked: false, opacity: 1, blendMode: 'normal' as const, width, height, offsetX: 0, offsetY: 0 }
-  const tiled = import.meta.env.VITE_MOONSPRITE_TILED_RASTER === '1' && width > 0 && height > 0
-  const count = tiled ? 0 : width * height
-  const layer: RasterLayer = mode === 'indexed'
+  const count = width * height
+  return mode === 'indexed'
     ? { ...common, format: 'indexed', pixels: new Uint32Array(count) }
     : { ...common, format: 'rgba', pixels: new Uint8ClampedArray(count * 4) }
-  if (tiled) initializeBlankTiledSurface(layer)
-  return layer
 }
 
 /** Creates a blank layer without reserving a full-canvas bitmap before its first edit. */

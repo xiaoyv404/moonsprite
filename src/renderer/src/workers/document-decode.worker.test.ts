@@ -48,7 +48,7 @@ describe('document opening first frame', () => {
     processDocumentDecodeRequest({ id: 1, data: bytes, filePath: 'large.moonsprite', locale: 'zh-CN', reportProgress: true },
       (response, transfer) => {
         const tiles = response.publications?.tiles.flat().map(([, words]) => words)
-        if (response.document && import.meta.env.VITE_MOONSPRITE_TILED_RASTER === '1') {
+        if (response.document) {
           expect(tiles?.length).toBeGreaterThan(0)
           for (const words of tiles!) expect(transfer).toContain(words.buffer)
           expect(response.document.layers.every(l => !l.runtimeRaster && !l.pixels.length)).toBe(true)

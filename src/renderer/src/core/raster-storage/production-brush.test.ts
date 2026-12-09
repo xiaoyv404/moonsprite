@@ -1,18 +1,17 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { animationCelAt, duplicateAnimationFrame, linkAnimationFrameCels, syncActiveAnimationLayer } from '../animation'
 import { createDocument, duplicateLayer, getLayerContentRevision } from '../document-model'
 import { beginPixelEdit } from '../history'
 import { readSurfacePackedRegion } from '../runtime-raster'
 import { paintBrush } from '../tools-brush'
-import { publishedRaster } from './surface'
+import { initializeBlankTiledSurface, publishedRaster } from './surface'
 
-const flag = 'VITE_MOONSPRITE_TILED_RASTER', w = 132, h = 69
-afterEach(() => vi.unstubAllEnvs())
+const w = 132, h = 69
 
 it.each(['rgba', 'indexed'] as const)('%s: production brush publishes to linked slots, not ordinary copies or retained versions', format => {
-  const make = (enabled: boolean) => {
-    vi.stubEnv(flag, enabled ? '1' : '0')
+  const make = (tiled: boolean) => {
     const doc = createDocument('brush', w, h, format), layer = doc.layers[0], timeline = doc.animation!
+    if (tiled) initializeBlankTiledSurface(layer)
     const paint = (x: number, y: number, size: number, id: number) => {
       paintBrush(doc, layer, beginPixelEdit(layer.id), x, y, size, doc.palette.find(entry => entry.id === id)!.color, 'square')
     }

@@ -1,14 +1,14 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { createDocument, readLayerPacked, setLayerStorageOrigin } from './document-model'
 import { beginPixelEdit, commitPixelEdit, getCommittedPixelChanges, revertPixelEdit } from './history'
 import { withPackedRasterPointEdit } from './raster-packed-edit'
-import { publishedRaster } from './raster-storage/surface'
-
-afterEach(() => vi.unstubAllEnvs())
+import { assignRasterStorage } from './runtime-raster'
+import { initializeBlankTiledSurface, publishedRaster } from './raster-storage/surface'
 
 it.each(['rgba', 'indexed'] as const)('compacts %s points and replays the region across tile edges without losing old versions or untouched pixels', format => {
-  vi.stubEnv('VITE_MOONSPRITE_TILED_RASTER', '1')
   const w = 70, h = 67, doc = createDocument('area', w, h, format), layer = doc.layers[0], cel = doc.animation!.cels[0].surface!
+  initializeBlankTiledSurface(layer)
+  assignRasterStorage(cel, layer)
   const base = new Uint32Array(w*h), after = base.slice(), hole = 64*w+64, outside = 1
   base[hole] = after[hole] = format === 'indexed' ? 1 : 0xff123456
   base[outside] = after[outside] = base[hole]

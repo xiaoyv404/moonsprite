@@ -3,6 +3,7 @@ import type { LayerStyles } from '@shared/types-layer-style'
 import type { SelectionRect } from '@shared/types-selection'
 import type { SpriteDocument } from '@shared/types-document'
 import { lazyRuntimeRasterForSurface, readSurfacePackedLocal } from './runtime-raster'
+import { publishedRaster } from './raster-storage/surface'
 import { type LayerStyleBinaryStrokeMetric } from './layer-styles'
 import { unionSelectionRects } from './document-composite-plan'
 
@@ -176,7 +177,7 @@ export const localBinaryStyleFields = (
   const indexedAlpha = layer.format === 'indexed'
     ? new Map(document.palette.map((entry) => [entry.id, entry.color.a]))
     : null
-  const rgbaPixels = layer.format === 'rgba' && !lazyRuntimeRasterForSurface(layer)
+  const rgbaPixels = layer.format === 'rgba' && !lazyRuntimeRasterForSurface(layer) && !publishedRaster(layer)
     ? layer.pixels
     : null
   const alphaAt = (x: number, y: number): number => {
@@ -274,7 +275,7 @@ export const visibleBoundsWithinLocalRect = (document: SpriteDocument, layer: Ra
   const indexedAlpha = layer.format === 'indexed'
     ? new Map(document.palette.map((entry) => [entry.id, entry.color.a]))
     : null
-  const rgbaPixels = layer.format === 'rgba' && !lazyRuntimeRasterForSurface(layer)
+  const rgbaPixels = layer.format === 'rgba' && !lazyRuntimeRasterForSurface(layer) && !publishedRaster(layer)
     ? layer.pixels
     : null
   let minX = right

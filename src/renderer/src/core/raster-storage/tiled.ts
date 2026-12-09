@@ -66,6 +66,13 @@ export class TiledRaster {
   /** The only bytes leaving storage are independently transferable copies. */
   copyTile(index: number): Uint32Array | undefined { return this.#tile(index)?.pixels.slice() }
 
+  /** Reports whether one stored tile holds a word the predicate accepts.
+   * Visibility scans never copy or expose the private tile buffers. */
+  tileHasWord(index: number, accept: (word: number) => boolean): boolean {
+    const tile = this.#tile(index)
+    return Boolean(tile?.pixels.some(accept))
+  }
+
   hasVisiblePixels(opaqueIds?: ReadonlySet<number>): boolean {
     const visible = this.format === 'rgba' ? (value: number) => (value >>> 24) !== 0
       : (value: number) => opaqueIds ? opaqueIds.has(value) : value !== 0

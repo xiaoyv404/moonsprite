@@ -1,16 +1,25 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import type { SpriteDocument } from '@shared/types-document'
 import { createDocument, expandLayerToRect, getLayerStorageOrigin, setLayerStorageOrigin } from './document-model'
 import { beginPixelEdit, commitPixelEdit, getCommittedPixelChanges, pixelEditHasChanges, revertPixelEdit } from './history'
 import { decodeHistoryDelta, encodeHistoryDelta } from './local-history-archive'
 import { captureCommittedHistoryDelta, cloneHistoryDocument, hydrateLocalHistoryDelta } from './local-history-delta'
-import { publishedRaster } from './raster-storage/surface'
-import { installRuntimeRaster, lazyRuntimeRasterForSurface, readSurfacePackedRegion, shareRasterSurface, surfacePixelsMaterialized } from './runtime-raster'
+import { initializeBlankTiledSurface, publishedRaster } from './raster-storage/surface'
+import { assignRasterStorage, installRuntimeRaster, lazyRuntimeRasterForSurface, readSurfacePackedRegion, shareRasterSurface, surfacePixelsMaterialized } from './runtime-raster'
 import { localHistoryDocumentShape } from './local-history-committed-delta'
 import { getRasterStrokeAnchorBaseline, prepareRasterStrokePublication, publishRasterStrokePatch, rollbackRasterStrokePatches } from './raster-stroke-patches'
 import { activateAnimationFrame, animationLayerAtFrame, duplicateAnimationFrame, syncActiveAnimationLayer } from './animation'
 import { encodeProject, decodeProject } from './project-format'
 
 const rect = { x: 63, y: 0, width: 2, height: 1 }
+
+/** Paint-store fixture: one tiled owner shared by the layer and its cels. */
+const withTiledStorage = (doc: SpriteDocument, enabled: boolean): void => {
+  if (!enabled) return
+  const layer = doc.layers[0]
+  initializeBlankTiledSurface(layer)
+  for (const cel of doc.animation?.cels ?? []) if (cel.surface) assignRasterStorage(cel.surface, layer)
+}
 const packet = (indices: number[], before: number[], after: number[]) => ({
   indices: Uint32Array.from(indices), before: Uint32Array.from(before), after: Uint32Array.from(after), count: indices.length
 })
@@ -18,8 +27,8 @@ const packet = (indices: number[], before: number[], after: number[]) => ({
 afterEach(() => vi.unstubAllEnvs())
 
 it.each(['0', '1'])('preserves worker packets through publication, commit and archive replay (tiled=%s)', tiled => {
-  vi.stubEnv('VITE_MOONSPRITE_TILED_RASTER', tiled)
   const doc = createDocument('stroke', 66, 1, 'rgba'), layer = doc.layers[0]
+  withTiledStorage(doc, tiled === '1')
   const edit = beginPixelEdit(layer.id), first = packet([63, 64], [0, 0], [21, 22]), second = packet([64], [22], [23])
   const row = (surface = layer) => Array.from(readSurfacePackedRegion(surface, 62, 0, 4, 1))
   const initial = publishedRaster(layer)
@@ -49,8 +58,8 @@ it.each(['0', '1'])('preserves worker packets through publication, commit and ar
 })
 
 it.each(['0', '1'])('saves both independent frames and replays inactive-frame history (tiled=%s)', tiled => {
-  vi.stubEnv('VITE_MOONSPRITE_TILED_RASTER', tiled)
   const doc = createDocument('frames', 4, 1, 'rgba'), originalFrame = doc.animation!.activeFrameId
+  withTiledStorage(doc, tiled === '1')
   const paintedFrame = duplicateAnimationFrame(doc), layer = doc.layers[0], edit = beginPixelEdit(layer.id)
   const area = { x: 0, y: 0, width: 3, height: 1 }, red = 0xff0000ff, blue = 0xffff0000
   const write = () => {

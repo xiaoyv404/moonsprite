@@ -206,6 +206,33 @@ describe('raster stroke worker transport', () => {
     } })])
   })
 
+  it('reports growing input lag when patches trail a backlog of input', async () => {
+    configureRuntimeDiagnostics(() => {})
+    let now = 100
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const stroke = startAsyncRasterStroke(options()), peer = WorkerPeer.latest
+    // The worker announces the initial stamp before the transport sends any move.
+    peer.send({ type: 'ready' })
+    // Three input batches arrive 10 ms apart, but the worker answers each one 40 ms late.
+    const batches = [3, 4, 5]
+    for (const [index, x] of batches.entries()) {
+      now = 100 + index * 10
+      stroke.append([{ x, y: 3 }])
+      now += 40
+      peer.send({ type: 'patch', points: onePoint(index), dirtyRect: { x: index, y: 0, width: 1, height: 1 } })
+      // The transport acknowledges the patch itself; ready ends the round.
+      now += 1
+      peer.send({ type: 'ready' })
+    }
+    now += 10
+    stroke.finish()
+    peer.send({ type: 'finished' })
+    await stroke.done
+    const { detail } = runtimeDiagnosticSnapshot().at(-1)!
+    // Every patch reached the main thread 40 ms after the batch that produced it.
+    expect(detail).toMatchObject({ inputLagSamples: 3, inputLagP50Ms: 40, inputLagMaxMs: 40 })
+  })
+
   it.each(['error', 'canceled'])('reports a %s stroke before its first patch or pointer release', async outcome => {
     configureRuntimeDiagnostics(() => {})
     const stroke = startAsyncRasterStroke(options())

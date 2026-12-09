@@ -1,0 +1,15 @@
+{
+  "phase": "after",
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "masks": 20,
+    "structuralEntries": 6,
+    "limit": 2,
+    "position": 2
+  },
+  "restoreMs": 138.94066700000076,
+  "decodedSnapshots": 3,
+  "decodedBytes": 20467962
+}

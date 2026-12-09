@@ -43,7 +43,6 @@ export function canvasTouchNavigationPorts(ports: Ports): TouchNavigationPorts {
     preview: (geometry) => {
       const view = { ...ports.session.view, ...geometry }
       ports.liveViewRef.current = view
-      ports.applyRotationStyle(view)
       ports.scheduleZoomPreview(view)
     },
     finishPinch: (commitRotation) => {

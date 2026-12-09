@@ -37,7 +37,6 @@ export interface Ports {
   readonly tabletPreferences: import('@/core/file-preferences').TabletPreferences
   readonly beginPanPreview: () => void
   readonly finishPanPreview: () => import('@shared/types-view').ViewState
-  readonly applyRotationStyle: (_view: import('@shared/types-view').ViewState) => void
   readonly finishZoomPreview: () => import('@shared/types-view').ViewState
   readonly handlePointerDown: (event: React.PointerEvent<HTMLCanvasElement>) => void
   readonly syncPenCursor: (event: React.PointerEvent<HTMLCanvasElement>) => void

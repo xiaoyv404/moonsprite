@@ -338,17 +338,16 @@ export function useCanvasBrushOverlay(ports: Ports) {
     }
     outline.stroke(context, ports.canvasRef.current ?? undefined, ports.brushEdgeColor)
   }
-  const scheduleBrushPreviewOverlay = (): void => ports.requestBrushFrame()
   // A non-active pane does not receive a React prop change when the active
   // session mutates its brush size in place. Redraw it while the pointer is
   // over that pane so the shared brush preview stays live without a click.
   useEffect(() => {
     // Selection can invalidate the tool without changing activeLayerId or tool.
     // Clear the dedicated overlay even when the main canvas does not redraw it.
-    scheduleBrushPreviewOverlay()
+    ports.requestBrushFrame()
   }, [previewToolAvailable])
   useEffect(() => {
-    if (ports.inputRef.current.modifierBrushSize && brushPreviewOverlaySupported(ports.session)) scheduleBrushPreviewOverlay()
+    if (ports.inputRef.current.modifierBrushSize && brushPreviewOverlaySupported(ports.session)) ports.requestBrushFrame()
     else ports.scheduleDraw()
   }, [
     ports.activeToolBrushSize,
@@ -375,7 +374,6 @@ export function useCanvasBrushOverlay(ports: Ports) {
     drawBrushPreviewOverlay, frameHoverRef,
     brushPreviewCompositeCacheRef,
     brushPreviewStackCacheRef,
-    brushPreviewOverlaySupported,
-    scheduleBrushPreviewOverlay
+    brushPreviewOverlaySupported
   }
 }

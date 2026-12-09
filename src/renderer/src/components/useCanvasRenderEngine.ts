@@ -42,7 +42,6 @@ interface Ports {
   readonly renderSelection: (input: CanvasFrameInput) => void
   readonly renderBrush: (input: CanvasFrameInput) => void
   readonly publishHoverStatus: (input: CanvasFrameInput) => void
-  readonly requestDrawRef: import('react').RefObject<() => void>
   readonly canvasResizePreviewRef: import('react').RefObject<import('@/store/workspace').CanvasResizePreview | null>
   readonly pendingCanvasResizeRef: import('react').RefObject<import('@/store/workspace').CanvasResizePreview | null>
   readonly canvasResizeFrameRef: import('react').RefObject<number | null>
@@ -240,8 +239,6 @@ export function useCanvasRenderEngine(ports: Ports) {
   }), [ports.session.document.id])
   useLayoutEffect(() => () => pipeline.cancel(), [pipeline])
   const scheduleDraw = (): void => pipeline.request('scene')
-
-  ports.requestDrawRef.current = scheduleDraw
 
   useEffect(() => installCanvasResumeRedraw(
     () => {

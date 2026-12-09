@@ -22,7 +22,6 @@ interface Ports {
   readonly invalidateCompositeRect: (selection: SelectionRect | null | undefined, layerIds?: readonly string[]) => void
   readonly inputRef: import('react').RefObject<CanvasInputState>
   readonly liveInputSession: () => DocumentSession
-  readonly requestDrawRef: import('react').RefObject<() => void>
 }
 
 export function useCanvasStrokeClock(ports: Ports) {
@@ -193,7 +192,7 @@ export function useCanvasStrokeClock(ports: Ports) {
       const bottom = Math.min(current.document.height - 1, Math.ceil(drag.last.y + radius))
       if (right >= left && bottom >= top) ports.invalidateCompositeRect({ x: left, y: top, width: right - left + 1, height: bottom - top + 1 }, [layer.id])
     }
-    ports.requestDrawRef.current()
+    ports.scheduleDraw()
   }
 
   useEffect(() => {

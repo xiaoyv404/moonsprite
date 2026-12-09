@@ -4,6 +4,7 @@ import type { SpriteDocument } from '@shared/types-document'
 import { withRasterHistoryEdit, type PackedRasterEdit } from './raster-packed-edit'
 import { readSurfacePackedRegion } from './runtime-raster'
 import { BrushEditMap } from './brush-edit-index'
+import { sealBrushHistory } from './sealed-brush-history'
 import { animationLayerAtFrame, setAnimationLayerOffsetsAtFrame } from './animation'
 import { getLayer, getLayerMaskOwner, getLayerStorageOrigin, invalidateRasterContentBounds, isLayerMask, layerIndexAtStoragePoint, markLayerContentChanged, normalizeLayerPackedValue, readLayerPacked, writeLayerPacked } from './document-model'
 
@@ -595,12 +596,17 @@ export function commitPixelEdit(document: SpriteDocument, edit: PixelEdit, label
         .map((layer) => layer.id)
     : []
   const frameId = edit.frameId ?? document.animation?.activeFrameId
+  const layerId = edit.layerId
   const layerForFrame = (): RasterLayer => maskTarget
-    ? getLayer(document, edit.layerId)
+    ? getLayer(document, layerId)
     : frameId && document.animation?.activeFrameId !== frameId
-    ? animationLayerAtFrame(document, edit.layerId, frameId) ?? getLayer(document, edit.layerId)
-    : getLayer(document, edit.layerId)
+    ? animationLayerAtFrame(document, layerId, frameId) ?? getLayer(document, layerId)
+    : getLayer(document, layerId)
   const layer = layerForFrame()
+  if (!capturePersistentChanges && !maskTarget && layer.format === 'rgba' && document.colorMode === 'rgba' && !editedLayer?.kind) {
+    const sealed = sealBrushHistory(edit, layer, layerForFrame, label, frameId, linkedLayerIds)
+    if (sealed) return sealed
+  }
   const brushPatch = regionPatchFromBrush(layer, edit)
   const capacity = brushPatch ? 0 : edit.before.size + pointCount
   let xs = new Int32Array(capacity)

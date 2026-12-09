@@ -21,6 +21,9 @@ export function canStartCanvasGeneralRasterWorker(session: DocumentSession, laye
     && !session.activeLayerMaskId && !session.animationPlaying && !session.pendingPaste && !session.freeTransformActive
     && doc.activeLayerId === layer.id && doc.layers.includes(layer) && !isLayerEffectivelyLocked(doc, layer) && isLayerEffectivelyVisible(doc, layer)
 }
+// Matches the tile-based worker's move batch. Keeps latency bounded when input piles up.
+const maxSamplesPerMove = 64
+
 interface Gesture {
   move(previous: CanvasPoint, pointerType: string, samples: readonly PointerClientPoint[], geometry: StrokeGeometry): void
   finish(commit: () => void): void
@@ -119,7 +122,17 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
       if (!ready || !active) return
       if (nextMove < moves.length) {
         ready = false
-        post({ type: 'move', move: moves[nextMove++] })
+        // Bound one message to a fixed number of samples. After a stalled frame a
+        // single event can carry hundreds of coalesced points; painting them all
+        // before replying would hold back every patch in that batch.
+        const move = moves[nextMove]
+        if (move.samples.length > maxSamplesPerMove) {
+          moves[nextMove] = { pointerType: move.pointerType, samples: move.samples.slice(maxSamplesPerMove) }
+          post({ type: 'move', move: { pointerType: move.pointerType, samples: move.samples.slice(0, maxSamplesPerMove) } })
+        } else {
+          nextMove++
+          post({ type: 'move', move })
+        }
         if (nextMove === moves.length || (nextMove >= 1024 && nextMove * 2 >= moves.length)) {
           moves.splice(0, nextMove); nextMove = 0
         }
@@ -165,6 +178,7 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
             }
             post({ type: 'ack' }); break
           }
+          case 'slice': break
           case 'ready':
             ready = true; pump?.(); break
         }

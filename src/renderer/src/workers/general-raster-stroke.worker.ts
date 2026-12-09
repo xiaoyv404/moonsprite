@@ -5,6 +5,12 @@ let engine: GeneralRasterStrokeEngine | undefined
 let mirror: Uint8ClampedArray | undefined
 let pending: IterableIterator<GeneralStrokeReply> | undefined
 function send(reply: GeneralStrokeReply, transfer: Transferable[] = []) { self.postMessage(reply, { transfer }) }
+// Wraps an already-read result so the next publish() yields it first.
+function holdReply(held: IteratorResult<GeneralStrokeReply>): IterableIterator<GeneralStrokeReply> {
+  let first = true
+  return { [Symbol.iterator]: () => ({ next: () => first ? (first = false, held) : { done: true, value: undefined } }), next: () => first ? (first = false, held) : { done: true, value: undefined } } as IterableIterator<GeneralStrokeReply>
+}
+
 function publish() {
   const result = pending!.next()
   if (result.done) throw Error('Missing stroke acknowledgement')
@@ -15,10 +21,12 @@ function publish() {
     while (patches.length < 16) {
       const next = pending!.next()
       if (next.done) throw Error('Missing stroke acknowledgement')
+      // A slice boundary ends this batch. The boundary is consumed here; the
+      // next acknowledgement resumes the generator at the following slice.
+      if (next.value.type === 'slice') break
       if (next.value.type !== 'patch') {
         // Keep the first non-patch reply for the next ACK.
-        const held = next
-        pending = ({ next: () => held, [Symbol.iterator]: () => ({ next: () => held }) } as IterableIterator<GeneralStrokeReply>)
+        pending = holdReply(next)
         break
       }
       patches.push(next.value)

@@ -40,6 +40,7 @@ export type GeneralStrokeReply =
   | { type: 'expanded'; geometry: LayerGeometry; origin: CanvasPoint; pixels: Uint8ClampedArray }
   | { type: 'patch'; points: PixelEditPoints; rect: SelectionRect }
   | { type: 'patch-batch'; patches: { points: PixelEditPoints; rect: SelectionRect }[] }
+  | { type: 'slice' }
   | { type: 'ready'; last: CanvasPoint; moved?: boolean; pathEnd?: NonNullable<CanvasDragState['path']>[number] }
   | { type: 'finished'; unchanged?: boolean }
   | { type: 'error'; message: string }

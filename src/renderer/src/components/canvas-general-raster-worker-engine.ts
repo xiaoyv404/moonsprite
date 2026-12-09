@@ -14,6 +14,9 @@ import { layerGeometry, type GeneralStrokeStart, type GeneralStrokeMove, type Ge
 
 /** The engine owns both the writable canonical brush surface and the last published
  * words. Comparing them also detects tail retractions which no longer exist in the edit. */
+// Slices bound the work between two published patches during a coalesced move.
+const maxSamplesPerSlice = 64
+
 export class GeneralRasterStrokeEngine {
   readonly layer: RgbaLayer
   readonly drag: GeneralStrokeStart['drag']
@@ -60,13 +63,26 @@ export class GeneralRasterStrokeEngine {
     return this.changes([drag.edit!.dirtyRect])
   }
 
-  move(move: GeneralStrokeMove): IterableIterator<GeneralStrokeReply> {
+  *move(move: GeneralStrokeMove): IterableIterator<GeneralStrokeReply> {
+    // Paint in bounded slices and publish after each one. A long coalesced move
+    // would otherwise hold back every patch until all of its samples finished.
+    for (let offset = 0; offset < move.samples.length || offset === 0; offset += maxSamplesPerSlice) {
+      const slice = offset === 0 && move.samples.length === 0 ? move : { pointerType: move.pointerType, samples: move.samples.slice(offset, offset + maxSamplesPerSlice) }
+      yield* this.moveSlice(slice, offset === 0)
+      if (offset + maxSamplesPerSlice >= move.samples.length) break
+      // End the publishable batch here so the next slice is painted only after
+      // this one has been shown. Without it the sender drains every slice at once.
+      yield { type: 'slice' }
+    }
+  }
+
+  private *moveSlice(move: GeneralStrokeMove, first: boolean): IterableIterator<GeneralStrokeReply> {
     const { drag, session } = this, edit = drag.edit!
     const reversible = session.perfectPixels || (drag.isoAlignedStroke && !drag.isoGridPointer)
-    const oldBounds = edit.dirtyRect
+    const oldBounds = first ? edit.dirtyRect : undefined
     const prefix = drag.perfectPixelCommittedEdit ?? brushEditParent(edit)
-    const prefixBounds = prefix?.dirtyRect
-    if (prefix) prefix.dirtyRect = undefined
+    const prefixBounds = first ? prefix?.dirtyRect : undefined
+    if (first && prefix) prefix.dirtyRect = undefined
     if (!reversible) edit.dirtyRect = undefined
     let index = 0
     processRasterStrokeMove({ session, drag, previousPoint: drag.last, pointerType: move.pointerType,
@@ -75,9 +91,9 @@ export class GeneralRasterStrokeEngine {
       { rect() {}, all() {}, requestDraw() {}, strokeSegment() {} })
     const updatedPrefix = drag.perfectPixelCommittedEdit ?? brushEditParent(drag.edit!)
     const bounds = [reversible ? oldBounds : undefined, drag.edit!.dirtyRect, updatedPrefix?.dirtyRect]
-    if (!reversible && oldBounds) edit.dirtyRect = edit.dirtyRect ? unionSelectionRects(oldBounds, edit.dirtyRect) : oldBounds
-    if (prefix && prefixBounds) prefix.dirtyRect = prefix.dirtyRect ? unionSelectionRects(prefixBounds, prefix.dirtyRect) : prefixBounds
-    return this.changes(bounds)
+    if (first && !reversible && oldBounds) edit.dirtyRect = edit.dirtyRect ? unionSelectionRects(oldBounds, edit.dirtyRect) : oldBounds
+    if (first && prefix && prefixBounds) prefix.dirtyRect = prefix.dirtyRect ? unionSelectionRects(prefixBounds, prefix.dirtyRect) : prefixBounds
+    yield* this.changes(bounds)
   }
 
   // Reversible previews may paint and then fully retract. The visible patch

@@ -21,6 +21,22 @@ async function load() {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('flushes a bounded slice before painting the rest of a long move', async () => {
+  const { sent, replies, handler } = await load()
+  handler({ type: 'prepare', start: {} as never, reuse: false })
+  handler({ type: 'start' })
+  sent.length = 0
+  // One move produces two slices: three patches, a boundary, then two more.
+  replies.push(patch(0), patch(1), patch(2), { type: 'slice' }, patch(3), patch(4), { type: 'ready', last: { x: 1, y: 1 } })
+  handler({ type: 'move', move: {} as never })
+  // The slice boundary stops the batch; nothing else is painted until acknowledged.
+  expect(sent.map(([reply]) => reply.type === 'patch-batch' ? reply.patches.map(item => item.points.indices[0]) : reply.type)).toEqual([[0, 1, 2]])
+  handler({ type: 'ack' })
+  expect(sent.map(([reply]) => reply.type === 'patch-batch' ? reply.patches.map(item => item.points.indices[0]) : reply.type)).toEqual([[0, 1, 2], [3, 4]])
+  handler({ type: 'ack' })
+  expect(sent.map(([reply]) => reply.type === 'patch-batch' ? reply.patches.map(item => item.points.indices[0]) : reply.type)).toEqual([[0, 1, 2], [3, 4], 'ready'])
+})
+
 it('publishes up to sixteen patches per acknowledgement and keeps the following reply', async () => {
   const { sent, replies, handler } = await load()
   handler({ type: 'prepare', start: {} as never, reuse: false })

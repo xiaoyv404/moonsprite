@@ -1,3 +1,4 @@
+import { disposeRasterStrokeWorker } from '@/core/async-raster-stroke'
 import { pendingRasterEditsDone } from '@/core/pending-solid-fill'
 import { pendingGradientFor } from '@/core/canvas-gradient-confirmation'
 import { isWebTrial } from '@/core/product-target'
@@ -608,6 +609,7 @@ export function createWorkspaceDocumentIoCommands({ get, set, recording, service
         }))
       })
       recording.cancelPending(session.document)
+      disposeRasterStrokeWorker(id)
       set((state) => {
         const sessions = state.sessions.filter((item) => item.document.id !== id)
         return { sessions, activeId: state.activeId === id ? (sessions.at(-1)?.document.id ?? null) : state.activeId }

@@ -329,8 +329,7 @@ export function createStrokeCanvasInput(ports: Ports) {
         // expanding all symmetric strokes into one large commit rectangle.
         if (committedSession) compositeCacheRef.current.retainLivePreview(session.document, entry.invalidation.frameId, committedSession.contentRevision)
       }
-      const firstPathPoint = drag.path?.[0]
-      const singlePoint = Boolean(firstPathPoint && drag.path?.every((point) => point.x === firstPathPoint.x && point.y === firstPathPoint.y))
+      const singlePoint = !drag.moved && drag.start.x === drag.last.x && drag.start.y === drag.last.y && Boolean(drag.path?.length)
       if (!shouldPreserveLineAnchorAfterNoopDrag(drag, Boolean(entry)))
         lineAnchorHistoryRef.current =
           entry && singlePoint
@@ -340,7 +339,9 @@ export function createStrokeCanvasInput(ports: Ports) {
                 tool: session.tool === 'eraser' ? 'eraser' : 'pencil',
                 point: { ...drag.last },
                 entry,
-                baseline: new Map(drag.edit.before),
+                // The finished edit is no longer written. A shift-line that
+                // extends this click makes its own writable baseline.
+                baseline: drag.edit.before,
                 mergeWithNext: true
               }
             : null

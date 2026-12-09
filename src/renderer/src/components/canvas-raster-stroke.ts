@@ -222,6 +222,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
         'balanced'
         )
         drag.last = wrapDocumentPointForTileRepeat(stroke.to, session.document.width, session.document.height, repeatMode)
+        if (stroke.from.x !== stroke.to.x || stroke.from.y !== stroke.to.y) drag.moved = true
         drag.tileRepeatPoint = stroke.to
         paintedEdge = true
       }
@@ -241,6 +242,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
       pathChanged = Boolean(advanceIsoBrushPath(drag, repeatedPoints.repeated, targetDynamics)) || pathChanged
     }
     if (!pathChanged || !drag.path || drag.path.length < 2) { scheduleDraw(); return }
+    drag.moved = true
     revertPixelEdit(session.document, drag.edit)
     drag.edit = beginPixelEdit(activePaintLayer(session).id)
     for (let index = 1; index < drag.path.length; index += 1) {
@@ -319,6 +321,9 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
     && sameRgbaColor(segmentStartGradient.endColor, sampleGradient.endColor))
     if (samePoint && acceptedSize === segmentStartSize && dynamics.opacityScale === segmentStartOpacityScale && sameColor && sameGradient) continue
     moved = true
+    // Ordinary strokes retain only their latest sample. Remember travel even
+    // if a later sample returns to the starting pixel before pointer-up.
+    if (!samePoint) drag.moved = true
     drag.last = point
     drag.tileRepeatPoint = repeatedPoint
     drag.lastBrushSize = acceptedSize
@@ -381,11 +386,7 @@ export function processRasterStrokeMove(input: StrokeMove, geometry: StrokeGeome
     segmentStartColor = sampleColor
     segmentStartGradient = sampleGradient
   }
-  // Keep live strokes on the dirty-rectangle path. The stroke segment
-  // queues above already cover every newly painted area; invalidating the
-  // whole surface here made every pointer sample rebuild the full 4K
-  // canvas and caused the multi-hundred-millisecond stalls reported by
-  // large projects.
+  // The segment queues cover all new paint; do not invalidate the entire layer.
   if (damage) for (const rect of damage.bands.values()) invalidateCompositeRect(rect)
   for (const rect of batchedFineInvalidations) invalidateCompositeRect(rect)
   if (batchedStrokeInvalidation) invalidateCompositeRect(batchedStrokeInvalidation)

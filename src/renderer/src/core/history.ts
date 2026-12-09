@@ -464,14 +464,22 @@ const regionPatchFromBrush = (layer: RasterLayer, edit: PixelEdit): CommittedPix
   if (!after) return null
   const before = after.slice() as RegionPatchPixels
   let changed = false, contained = true
-  edit.before.visitPairs(edit.after, (index, value, next) => {
-    const px = index % layer.width - left, py = Math.floor(index / layer.width) - top
-    if (px < 0 || py < 0 || px >= rect.width || py >= rect.height) { contained = false; return }
-    if (value === next) return
-    changed = true
-    const offset = py * rect.width + px
-    writePackedToPatch(before, layer.format, offset, value)
-    writePackedToPatch(after, layer.format, offset, next)
+  // Both buffers originate from readSurfacePackedRegion's packed words.
+  const oldWords = new Uint32Array(before.buffer, before.byteOffset, before.byteLength / 4)
+  const newWords = new Uint32Array(after.buffer, after.byteOffset, after.byteLength / 4)
+  edit.before.visitPairRuns(edit.after, (index, oldPage, newPage, offset, length) => {
+    while (length) {
+      const localX = index % layer.width, px = localX - left, py = Math.floor(index / layer.width) - top
+      const count = Math.min(length, layer.width - localX)
+      if (px < 0 || py < 0 || px + count > rect.width || py >= rect.height) { contained = false; return }
+      const target = py * rect.width + px
+      for (let i = 0; i < count; i++) {
+        const value = oldPage[offset + i], next = newPage[offset + i]
+        if (value === next) continue
+        changed = true; oldWords[target + i] = value; newWords[target + i] = next
+      }
+      index += count; offset += count; length -= count
+    }
   })
   return contained && changed ? { format: layer.format, x, y, width: rect.width, height: rect.height, before, after } : null
 }

@@ -139,7 +139,7 @@ export interface LineAnchorHistory {
   tool: 'pencil' | 'eraser'
   point: Point
   entry: HistoryEntry
-  baseline: Map<number, number>
+  baseline: ReadonlyMap<number, number>
   mergeWithNext: boolean
 }
 

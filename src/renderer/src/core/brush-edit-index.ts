@@ -77,18 +77,20 @@ export class BrushEditMap extends Map<number, number> {
   override *keys(): MapIterator<number> { for (const key of this.order) if (key >= 0) yield this.frame.index(key) }
   override *values(): MapIterator<number> { for (const key of this.order) if (key >= 0) yield this.value(key)! }
   override [Symbol.iterator]() { return this.entries() }
-  /** History needs spatial order, not insertion order. Walk occupied words
-   * and match the two pages once rather than doing a lookup for each value. */
-  visitPairs(after: BrushEditMap, visit: (index: number, before: number, next: number) => void) {
+  /** Runs of recorded pixels in spatial order. Translate the first index once
+   * per run rather than translating each pixel twice at commit. */
+  visitPairRuns(after: BrushEditMap, visit: (index: number, before: Uint32Array, next: Uint32Array, offset: number, length: number) => void) {
     for (const [id, beforePage] of this.pages) {
       const afterPage = after.pages.get(id)
       for (let word = 0; word < 8; word++) {
-        let bits = beforePage[256 + word]
+        // Missing after values mean no net change.
+        let bits = beforePage[256 + word] & (afterPage?.[256 + word] ?? 0)
         while (bits) {
-          const mask = bits & -bits, offset = word * 32 + 31 - Math.clz32(mask)
-          const before = beforePage[offset]
-          visit(this.frame.index(id * 256 + offset), before, afterPage && (afterPage[256 + word] & mask) ? afterPage[offset] : before)
-          bits &= ~mask
+          const start = 31 - Math.clz32(bits & -bits), zeros = ~(bits >>> start)
+          const length = zeros === 0 ? 32 : 31 - Math.clz32(zeros & -zeros)
+          const offset = word * 32 + start
+          visit(this.frame.index(id * 256 + offset), beforePage, afterPage!, offset, length)
+          bits = start + length === 32 ? 0 : bits & (-1 << (start + length))
         }
       }
     }

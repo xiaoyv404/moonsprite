@@ -14,6 +14,7 @@ import { generalRasterSettings, layerGeometry, type GeneralStrokeMove, type Gene
 import { isReleasedCanvasReplay } from './canvas-replay-context'
 import { rememberPaintedDrag } from './canvas-recent-colors'
 import { StrokeFrameBudget } from './raster-stroke-frame-budget'
+import { RELEASE_SAMPLES_PER_MOVE, takeStrokeSamples } from './canvas-general-raster-worker-batch'
 import { summarizeInputLag } from '@/core/async-raster-stroke'
 
 export function canStartCanvasGeneralRasterWorker(session: DocumentSession, layer: RasterLayer): boolean {
@@ -56,9 +57,9 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
   const moves: GeneralStrokeMove[] = []
   let nextMove = 0
   // Size each move from the frames this display is actually achieving and the
-  // time the worker recently needed per sample, instead of a fixed count.
+  // time publishing one patch recently took per sample, instead of a fixed count.
   const budget = new StrokeFrameBudget()
-  let frameHandle = 0, moveStartedAt = 0, moveSamples = 0, msPerSample = 0
+  let frameHandle = 0, publishMs = 0, moveSamples = 0, msPerSample = 0
   const sampleFrames = (now: number) => { budget.observe(now); if (active) frameHandle = requestAnimationFrame(sampleFrames) }
   frameHandle = requestAnimationFrame(sampleFrames)
   const profile = runtimeDiagnosticsActive(), started = profile ? performance.now() : 0
@@ -131,22 +132,20 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
       if (nextMove < moves.length) {
         ready = false
         // After a stalled frame one event can carry hundreds of coalesced points.
-        // Send only what fits the current frame budget so the reply arrives soon.
-        const limit = budget.samplesPerMove(msPerSample)
-        const move = moves[nextMove]
-        if (move.samples.length > limit) {
-          moves[nextMove] = { pointerType: move.pointerType, samples: move.samples.slice(limit) }
-          post({ type: 'move', move: { pointerType: move.pointerType, samples: move.samples.slice(0, limit) } })
-        } else {
-          nextMove++
-          post({ type: 'move', move })
-        }
+        // While the pointer is down send only what fits the current frame budget so
+        // the reply arrives soon. Once it is released nothing waits on latency: the
+        // backlog must not cost one animation frame per sample.
+        const batch = takeStrokeSamples(moves, nextMove, commit ? RELEASE_SAMPLES_PER_MOVE : budget.samplesPerMove(msPerSample))
+        if (!batch) return
+        if (batch.remainder) moves[batch.nextMove - 1] = batch.remainder
+        nextMove = batch.nextMove
+        post({ type: 'move', move: { pointerType: batch.pointerType, samples: batch.samples } })
         if (nextMove === moves.length || (nextMove >= 1024 && nextMove * 2 >= moves.length)) {
           moves.splice(0, nextMove); nextMove = 0
         }
-        moveStartedAt = performance.now()
-        if (profile) inputAt.push(moveStartedAt)
-        moveSamples = ready ? 0 : moves[nextMove - 1]?.samples.length ?? 0
+        if (profile) inputAt.push(performance.now())
+        publishMs = 0
+        moveSamples = batch.samples.length
       }
       else if (commit) { ready = false; post({ type: 'finish' }) }
     }
@@ -174,7 +173,7 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
               const { points, rect } = patch
               if (!points.count || points.count > 4096 || points.count !== points.indices.length || points.count !== points.before.length || points.count !== points.after.length ||
                 rect.width > 64 || rect.height > 64) throw Error('Invalid general raster patch')
-              const begin = profile ? performance.now() : 0
+              const begin = performance.now()
               if (profile) {
                 firstPatchAt ??= begin; patchCount++
                 const input = inputAt.shift()
@@ -189,7 +188,9 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
               storage = rasterStorageIdentity(layer); revisionOfLayer = getLayerContentRevision(layer)
               alias = shareRasterSurface(layer)
               invalidate(rect); rememberPaintedDrag(drag, session.tool)
-              if (profile) maxPublicationMs = Math.max(maxPublicationMs, performance.now() - begin)
+              const published = performance.now() - begin
+              publishMs += published
+              if (profile) maxPublicationMs = Math.max(maxPublicationMs, published)
             }
             post({ type: 'ack' }); break
           }
@@ -197,11 +198,15 @@ export function startCanvasGeneralRasterWorker(session: DocumentSession, layer: 
           case 'ready':
             // Learn the real cost of the batch that just finished. An exponentially
             // weighted estimate follows brush size and ink changes mid-stroke.
-            if (moveStartedAt && moveSamples) {
-              const perSample = (performance.now() - moveStartedAt) / moveSamples
+            // The round trip itself cannot be the measurement: it also contains
+            // compositing, so on a large canvas it would shrink every batch to one
+            // sample and cost a frame per sample. Publishing is what a batch really
+            // costs the main thread.
+            if (moveSamples && publishMs > 0) {
+              const perSample = publishMs / moveSamples
               msPerSample = msPerSample ? msPerSample * 0.7 + perSample * 0.3 : perSample
-              moveStartedAt = 0
             }
+            moveSamples = 0
             ready = true; pump?.(); break
         }
       } catch (error) { reject(error) }

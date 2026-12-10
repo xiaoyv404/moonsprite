@@ -42,7 +42,9 @@ export class StrokeFrameBudget {
 
   /**
    * Samples allowed in the next move.
-   * @param msPerSample Recent worker painting time per sample, measured from replies.
+   * @param msPerSample Recent main-thread cost of publishing one sample's patches.
+   * A whole message round trip must not be used here: it also contains the frame's
+   * compositing, which does not shrink with the batch and would collapse the budget.
    */
   samplesPerMove(msPerSample: number): number {
     const budgetMs = this.frameMs() * frameShare

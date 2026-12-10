@@ -29,6 +29,9 @@ export const clearCanvasToolGestures = (): void => {
 
 export const isCanvasToolGestureLocked = (pointerId?: number): boolean => pointerId === undefined ? activePointers.size > 0 : activePointers.has(pointerId)
 
+/** A second pointer must not start a bucket on an uncommitted live stroke. */
+export const hasOtherCanvasToolGesture = (pointerId: number): boolean => activePointers.size > (activePointers.has(pointerId) ? 1 : 0)
+
 export const deferCanvasShortcut = (shortcut: () => void): void => {
   pendingShortcuts.push(shortcut)
   schedulePendingShortcuts()

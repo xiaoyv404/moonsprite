@@ -1,9 +1,12 @@
+import { mutateDocumentSession } from './workspace-mutation'
+import { deferRasterHistory } from '@/core/pending-solid-fill'
 import { pendingGradientFor } from '@/core/canvas-gradient-confirmation'
 import { publishEditorEvent } from '@/core/extension-editor-events'
 import { workspaceCommandRuntime } from './workspace-command-runtime'
 import type { AnimationCel } from '@shared/types-animation'
 import { beginPixelEdit, commitPixelEdit, historyEntryInvalidation, pixelEditHasChanges, revertPixelEdit, type ContentInvalidationHint, type HistoryEntry } from '@/core/history'
 import { notifyCanvasPreview } from '@/core/canvas-preview-lifecycle'
+import { measureRuntimeDiagnostic } from '@/core/runtime-diagnostics'
 import { applySmoothBrush, smoothChangedLiquifyPixels } from '@/core/smooth-brush'
 import { createId, findLayerMask, isLayerEffectivelyLocked, isLayerEffectivelyVisible } from '@/core/document-model'
 import { cloneAnimationCel, disconnectAnimationCels, ensureAnimationDocument, refreshActiveAnimationFrame, restoreAnimationCels, syncActiveAnimationFrame, syncActiveAnimationLayer } from '@/core/animation'
@@ -217,11 +220,13 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
       return entry
     },
 
-    commitPixelEdit(edit, label, activity) {
+    commitPixelEdit(edit, label, activity, documentId) {
       let committed: HistoryEntry | null = null
-      const current = activeSession(get())
-      const beforeSelection = current ? captureAnimationSelectionHistory(current) : null
-      get().mutateActive((session) => {
+      const state = get()
+      const target = documentId === undefined ? activeSession(state) : state.sessions.find(item => item.document.id === documentId)
+      if (!target) return null
+      const beforeSelection = captureAnimationSelectionHistory(target)
+      mutateDocumentSession(target, (session) => {
         const editedLayer = session.document.layers.find((layer) => layer.id === edit.layerId)
         const layerKind = editedLayer?.kind
         if (layerKind === 'text') {
@@ -252,10 +257,7 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
             contentChanged: true,
             requiresAnimationSync: false
           }
-          const afterSelection = beforeSelection ? captureAnimationSelectionHistory(session) : null
-          const historyEntry = beforeSelection && afterSelection
-            ? historyEntryWithAnimationSelection(session, entry, beforeSelection, afterSelection)
-            : entry
+          const historyEntry = historyEntryWithAnimationSelection(session, entry, beforeSelection, captureAnimationSelectionHistory(session))
           session.history.push(historyEntry)
           const selectedTileId = tilemapEdit.changedTileIds.at(-1)
           if (selectedTileId) {
@@ -272,39 +274,41 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
         }
         const operationProbe = window.__moonSpriteCanvasProbe
         const historyStartedAt = operationProbe?.recordOperationStage ? performance.now() : 0
-        const entry = commitPixelEdit(session.document, edit, label, Boolean(session.localHistory) && loadEditorPreferences().localHistoryEnabled)
+        const context = () => ({ documentId: session.document.id, layerId: edit.layerId })
+        const entry = measureRuntimeDiagnostic('commit.history-record', () => commitPixelEdit(session.document, edit, label, Boolean(session.localHistory) && loadEditorPreferences().localHistoryEnabled), () => ({
+          ...context(), mapPoints: edit.before.size, compactPoints: edit.points?.count ?? 0, runs: edit.runs?.length ?? 0,
+          dirtyWidth: edit.dirtyRect?.width ?? 0, dirtyHeight: edit.dirtyRect?.height ?? 0
+        }))
         operationProbe?.recordOperationStage?.('commit.history-record', performance.now() - historyStartedAt, {
           points: edit.before.size + (edit.points?.count ?? 0),
           runs: edit.runs?.length ?? 0,
           densePixels: edit.denseRegion?.count ?? 0
         })
         if (entry) {
-          const afterSelection = beforeSelection ? captureAnimationSelectionHistory(session) : null
-          const historyEntry = beforeSelection && afterSelection
-            ? historyEntryWithAnimationSelection(session, entry, beforeSelection, afterSelection)
-            : entry
+          const historyEntry = historyEntryWithAnimationSelection(session, entry, beforeSelection, captureAnimationSelectionHistory(session))
           committed = historyEntry
           const historyPushStartedAt = operationProbe?.recordOperationStage ? performance.now() : 0
           inheritCommittedPixelChanges(entry, historyEntry)
-          session.history.push(historyEntry)
+          measureRuntimeDiagnostic('commit.history-push', () => session.history.push(historyEntry), context)
           operationProbe?.recordOperationStage?.('commit.history-push', performance.now() - historyPushStartedAt)
           const animationSyncStartedAt = operationProbe?.recordOperationStage ? performance.now() : 0
-          syncActiveAnimationLayer(session.document, edit.layerId)
+          measureRuntimeDiagnostic('commit.animation-sync', () => syncActiveAnimationLayer(session.document, edit.layerId), context)
           operationProbe?.recordOperationStage?.('commit.animation-sync', performance.now() - animationSyncStartedAt)
           const invalidationStartedAt = operationProbe?.recordOperationStage ? performance.now() : 0
           // Canvas invalidation expands this source region for strokes/shadows
           // and invalidates style blocks, retaining unaffected canvas tiles.
-          touch(session, true, historyEntryInvalidation(entry))
+          measureRuntimeDiagnostic('commit.cache-invalidation', () => touch(session, true, historyEntryInvalidation(entry)), context)
           operationProbe?.recordOperationStage?.('commit.cache-invalidation', performance.now() - invalidationStartedAt, {
             dirtyPixels: edit.dirtyRect ? edit.dirtyRect.width * edit.dirtyRect.height : 0,
             dirtyWidth: edit.dirtyRect?.width ?? 0,
             dirtyHeight: edit.dirtyRect?.height ?? 0
           })
           const documentRecordStartedAt = operationProbe?.recordOperationStage ? performance.now() : 0
-          recordDocumentOperation(session, activity)
+          measureRuntimeDiagnostic('commit.document-record', () => recordDocumentOperation(session, activity), context)
           operationProbe?.recordOperationStage?.('commit.document-record', performance.now() - documentRecordStartedAt)
         }
-      }, false)
+      }, { change: 'ui' }, recordDocumentOperation)
+      set(state => ({ sessions: [...state.sessions] }))
       return committed
     },
 
@@ -486,6 +490,7 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
       }
       if (session) flushViewPreview(session.document.id)
       session = activeSession(get())
+      if (session && deferRasterHistory(session.document.id, () => { if (get().activeId === session?.document.id) get().undo() })) return
       if (session && consumeCanvasResizePreviewHistory(session.document.id, 'undo')) return
       if (session && consumePendingCanvasGestureHistory(session.document.id, 'undo')) return
       if (session?.pendingPaste?.restoredFromDeselect) session.pendingPaste = null
@@ -560,6 +565,7 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
       }
       if (session) flushViewPreview(session.document.id)
       session = activeSession(get())
+      if (session && deferRasterHistory(session.document.id, () => { if (get().activeId === session?.document.id) get().redo() })) return
       if (session && consumeCanvasResizePreviewHistory(session.document.id, 'redo')) return
       if (session?.textBoxTransform) get().cancelTextBoxTransform()
       session = activeSession(get())
@@ -613,6 +619,7 @@ export function createWorkspaceHistoryCommands({ get, set, recording }: Workspac
       }
       if (consumeCanvasResizePreviewHistory(initial.document.id, position < initial.history.position ? 'undo' : 'redo')) return
       const documentId = initial.document.id
+      if (deferRasterHistory(documentId, () => { if (get().activeId === documentId) get().setHistoryPosition(position) })) return
       const target = Math.max(0, Math.min(initial.history.length, Math.trunc(position)))
       if (!workspaceCommandRuntime.isApplyingDeferredProjectRollbackHistory && historyPositionIncludesProjectRollback(initial.history.timeline.entries, initial.history.position, target)) {
         deferProjectRollbackHistoryChange(() => {

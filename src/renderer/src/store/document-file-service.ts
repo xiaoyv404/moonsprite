@@ -1,3 +1,4 @@
+import { pendingRasterEditsDone } from '@/core/pending-solid-fill'
 import { isWebTrial } from '@/core/product-target'
 import { exportAnimatedImage } from '@/core/webp-animation'
 import { chooseExportLocation } from '@/platform/export-location'
@@ -320,6 +321,8 @@ export function saveDocumentFile(request: SaveDocumentRequest): Promise<SaveDocu
     if (pending) {
       try {
         const result = await pending
+        const edits = pendingRasterEditsDone(request.documentId)
+        if (edits) await edits
         const saved = result ? savedGenerations.get(result) : undefined
         const current = request.getDocument()
         if (!request.saveAs && !request.options && result && saved && current
@@ -352,6 +355,8 @@ export function saveDocumentFile(request: SaveDocumentRequest): Promise<SaveDocu
       const decision = await confirmFormat(directSourceTarget.format)
       if (decision === 'cancel') return null
       forceProject = decision === 'project'
+      const edits = pendingRasterEditsDone(request.documentId)
+      if (edits) await edits
       const source = request.getDocument()
       const currentTarget = source ? documentSaveTarget(source.document) : null
       if (!forceProject && source && currentTarget?.filePath === directSourceTarget.filePath && currentTarget.format === directSourceTarget.format) {
@@ -403,6 +408,8 @@ export function saveDocumentFile(request: SaveDocumentRequest): Promise<SaveDocu
     const beforePersistence = request.getDocument()
     if (!beforePersistence || !filePath) return null
     if (!imageFormat) await prepareLocalTimelapseSave(beforePersistence.document, request.api)
+    const edits = pendingRasterEditsDone(request.documentId)
+    if (edits) await edits
     const source = request.getDocument()
     if (!source) return null
     validateApproval(source.document, selectedFormat)

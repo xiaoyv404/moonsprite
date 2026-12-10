@@ -32,12 +32,24 @@ export class TiledRaster {
   }
   /** Consume private tile buffers from the file decoder, never live document views. */
   static takeDecodedTiles(width: number, height: number, format: RasterFormat, tiles: Array<[number, Uint32Array]>): TiledRaster {
+    const builder = this.decodedTileBuilder(width, height, format)
+    for (const [slot, pixels] of tiles) builder.add(slot, pixels)
+    return builder.finish()
+  }
+  static decodedTileBuilder(width: number, height: number, format: RasterFormat) {
     const pages: Directory = new Map()
-    for (const [slot, pixels] of tiles) {
-      const key = Math.floor(slot / pageSize), page = pages.get(key) ?? new Map<number, Tile>()
-      page.set(slot, { id: version(), pixels }); pages.set(key, page)
+    let sealed = false
+    return {
+      add(slot: number, pixels: Uint32Array) {
+        if (sealed) throw new Error('Tile builder has been published')
+        const key = Math.floor(slot / pageSize), page = pages.get(key) ?? new Map<number, Tile>()
+        page.set(slot, { id: version(), pixels }); pages.set(key, page)
+      },
+      finish() {
+        sealed = true
+        return new TiledRaster(width, height, format, pages)
+      }
     }
-    return new TiledRaster(width, height, format, pages)
   }
   #index(x: number, y: number) {
     if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x >= this.width || y < 0 || y >= this.height) throw new RangeError('Pixel outside raster')
@@ -53,6 +65,13 @@ export class TiledRaster {
   }
   /** The only bytes leaving storage are independently transferable copies. */
   copyTile(index: number): Uint32Array | undefined { return this.#tile(index)?.pixels.slice() }
+
+  /** Reports whether one stored tile holds a word the predicate accepts.
+   * Visibility scans never copy or expose the private tile buffers. */
+  tileHasWord(index: number, accept: (word: number) => boolean): boolean {
+    const tile = this.#tile(index)
+    return Boolean(tile?.pixels.some(accept))
+  }
 
   hasVisiblePixels(opaqueIds?: ReadonlySet<number>): boolean {
     const visible = this.format === 'rgba' ? (value: number) => (value >>> 24) !== 0

@@ -1,7 +1,8 @@
 import { createGradientPreviewDiagnostics, GRADIENT_PREVIEW_DIAGNOSTIC_VERSION } from '../core/gradient-preview-diagnostics'
 import { recordRuntimeDiagnostic, runtimeDiagnosticsActive } from '../core/runtime-diagnostics'
 import { createRuntimeLatencyReporter } from '@/core/runtime-diagnostic-stages'
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { CanvasFramePipeline } from './canvas-frame-pipeline'
 import { canvasStageIsVisible } from './canvas-stage-visibility'
 import { installCanvasResumeRedraw } from './canvas-render-resume'
 import { useSelectionBackdropPrewarm } from './useSelectionBackdropPrewarm'
@@ -29,6 +30,7 @@ import { type SelectionBoundaryCache } from '@/components/canvas-selection-rende
 import { clearTilesetTilePreview } from '@/components/tileset-preview-events'
 import { releaseInitialDocumentComposite } from '@/core/initial-document-composite'
 import { GradientPreviewSurface, GradientCompositePreviewCache, GradientPreviewCoverageCache } from './canvas-stage-helpers'
+export interface CanvasFrameInput { readonly base: DocumentSession; readonly active: DocumentSession | undefined }
 interface Ports {
   readonly storedSession: DocumentSession
   readonly session: DocumentSession
@@ -36,8 +38,10 @@ interface Ports {
   readonly symmetryCenter: import('@/core/symmetry').SymmetryCenter
   readonly inputRef: import('react').RefObject<CanvasInputState>
   readonly canvasRef: import('react').RefObject<HTMLCanvasElement | null>
-  readonly drawRef: import('react').RefObject<() => void>
-  readonly requestDrawRef: import('react').RefObject<() => void>
+  readonly renderScene: (input: CanvasFrameInput) => (() => void) | void
+  readonly renderSelection: (input: CanvasFrameInput) => void
+  readonly renderBrush: (input: CanvasFrameInput) => void
+  readonly publishHoverStatus: (input: CanvasFrameInput) => void
   readonly canvasResizePreviewRef: import('react').RefObject<import('@/store/workspace').CanvasResizePreview | null>
   readonly pendingCanvasResizeRef: import('react').RefObject<import('@/store/workspace').CanvasResizePreview | null>
   readonly canvasResizeFrameRef: import('react').RefObject<number | null>
@@ -121,8 +125,6 @@ export function useCanvasRenderEngine(ports: Ports) {
     sampler: (x: number, y: number, replacement: RgbaColor) => RgbaColor
   } | null>(null)
 
-  const drawRequestRef = useRef<number | null>(null)
-
   const currentCompositeCache = canvasCompositeCacheFor(ports.storedSession.document)
   const compositeCacheRef = useRef(currentCompositeCache)
 
@@ -181,12 +183,12 @@ export function useCanvasRenderEngine(ports: Ports) {
     [ports.session.document.id]
   )
 
-  const invalidateCompositeRect = (selection: SelectionRect | null | undefined, layerIds?: readonly string[]): void => {
+  const invalidateCompositeRect = (selection: SelectionRect | null | undefined, layerIds?: readonly string[], frameId = ports.session.document.animation?.activeFrameId): void => {
     const paintTarget = activePaintLayer(ports.session)
-    compositeCacheRef.current.invalidateDocumentRect(
+    currentCompositeCache.invalidateDocumentRect(
       selection,
       ports.session.document,
-      ports.session.document.animation?.activeFrameId,
+      frameId,
       layerIds?.length ? layerIds : [paintTarget.id]
     )
   }
@@ -220,23 +222,23 @@ export function useCanvasRenderEngine(ports: Ports) {
   frameWaitRef.current ??= createRuntimeLatencyReporter('canvas.frame.wait')
   useEffect(() => () => frameWaitRef.current?.flush(), [])
 
-  const scheduleDraw = (): void => {
-    if (!canvasStageIsVisible(ports.canvasRef.current, useWorkspace.getState().activeId)) return
-    if (drawRequestRef.current !== null) return
-    const queuedAt = runtimeDiagnosticsActive() ? performance.now() : null
-    drawRequestRef.current = window.requestAnimationFrame(() => {
-      drawRequestRef.current = null
-      // The tab may have been hidden after this frame was queued. Skip both
-      // the expensive draw and its auxiliary thumbnail notifications.
-      if (!canvasStageIsVisible(ports.canvasRef.current, useWorkspace.getState().activeId)) return
-      frameWaitRef.current?.record(queuedAt, () => ({ documentId: ports.session.document.id }))
-      // Layer/cel thumbnails subscribe to committed content revisions separately.
-      // Live canvas frames only drive the full-document preview panel.
-      ports.drawRef.current()
-    })
-  }
-
-  ports.requestDrawRef.current = scheduleDraw
+  const latest = useRef(ports)
+  latest.current = ports
+  const pipeline = useMemo(() => new CanvasFramePipeline<CanvasFrameInput>({
+    requestFrame: run => window.requestAnimationFrame(run), cancelFrame: id => window.cancelAnimationFrame(id),
+    visible: () => canvasStageIsVisible(latest.current.canvasRef.current, useWorkspace.getState().activeId),
+    queued: () => runtimeDiagnosticsActive() ? performance.now() : null,
+    started: at => frameWaitRef.current?.record(at, () => ({ documentId: latest.current.session.document.id })),
+    capture: () => {
+      const state = useWorkspace.getState(), session = latest.current.session
+      return { base: state.sessions.find(s => s.document.id === session.document.id) ?? session,
+        active: state.sessions.find(s => s.document.id === state.activeId) }
+    },
+    scene: input => latest.current.renderScene(input), selection: input => latest.current.renderSelection(input),
+    brush: input => latest.current.renderBrush(input), hoverStatus: input => latest.current.publishHoverStatus(input)
+  }), [ports.session.document.id])
+  useLayoutEffect(() => () => pipeline.cancel(), [pipeline])
+  const scheduleDraw = (): void => pipeline.request('scene')
 
   useEffect(() => installCanvasResumeRedraw(
     () => {
@@ -492,8 +494,6 @@ export function useCanvasRenderEngine(ports: Ports) {
     () => {
       const document = ports.storedSession.document
       return () => {
-        if (drawRequestRef.current !== null) window.cancelAnimationFrame(drawRequestRef.current)
-        drawRequestRef.current = null
         onionSkinCacheRef.current.invalidateAll()
         for (const canvas of [rotationSceneRef.current, checkerboardTileRef.current?.canvas, isoGuideTileRef.current?.canvas, gradientPreviewSurfaceRef.current?.canvas]) {
           if (!canvas) continue
@@ -537,6 +537,7 @@ export function useCanvasRenderEngine(ports: Ports) {
     invalidateCompositeRect,
     invalidateStrokeSegment,
     invalidateOnionSkinDragFrames,
+    pipeline,
     scheduleDraw,
     cursorCompositePointSamplerFor,
     cursorCompositePointReplacementSamplerFor

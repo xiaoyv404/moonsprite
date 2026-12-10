@@ -63,7 +63,7 @@ it.each([
   const main = vi.fn(), overlay = vi.fn(), cursor = vi.fn(), status = vi.fn(() => input.pointer.point.x)
   const common = { session, inputRef: { current: input }, liveViewRef: { current: session.view }, scheduleDraw: main }
   const { result } = renderHook(() => useCanvasBrushOverlay({ ...common,
-    brushPreviewMode: 'full', drawingBrushPreviewEnabled: true } as unknown as Parameters<typeof useCanvasBrushOverlay>[0]))
+    brushPreviewMode: 'full', drawingBrushPreviewEnabled: true, requestBrushFrame: vi.fn() } as unknown as Parameters<typeof useCanvasBrushOverlay>[0]))
   if (frameHoverTool(session, 'full')) result.current.frameHoverRef.current = prepareHover(session, input).owner
   const move = createCanvasPointerMove({ ...common, canvasRef: { current: canvas }, liveInputSession: () => session,
     pressureAdapterRef: { current: new PointerPressureAdapter() }, moveSymmetry: () => false, autoPanSelection: vi.fn(), updateCursor: cursor,

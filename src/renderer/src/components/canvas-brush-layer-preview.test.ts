@@ -12,12 +12,12 @@ import { deviceAlignedPixelRect } from '@/core/canvas-render-plan'
 vi.mock('./canvas-adaptive-contrast', () => ({ canvasAdaptiveContrast: vi.fn(() => '#fff') }))
 afterEach(() => vi.clearAllMocks())
 
-it.each(['normal', 'multiply'] as const)('keeps the full brush outline outside the canvas with %s blending', blendMode => {
+it.each([['normal', 'simple'], ['multiply', 'simple'], ['normal', 'lock-alpha']] as const)('keeps the full brush outline outside the canvas with %s blending and %s ink', (blendMode, inkMode) => {
   const document = createDocument('edge', 4, 4, 'rgba')
   const layer = getActiveLayer(document)
   layer.blendMode = blendMode
   const session = sessionFromDocument(document)
-  Object.assign(session, { tool: 'pencil', brushSize: 5, brushTexture: 'solid', inkMode: 'simple' })
+  Object.assign(session, { tool: 'pencil', brushSize: 5, brushTexture: 'solid', inkMode })
   const input = new CanvasInputState()
   Object.assign(input.pointer, { visible: true, point: { x: 1, y: 3 } })
   const context = { save: vi.fn(), restore: vi.fn(), translate: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), rect: vi.fn(), fill: vi.fn() }
@@ -34,6 +34,7 @@ it.each(['normal', 'multiply'] as const)('keeps the full brush outline outside t
     previewColorAt: () => session.primaryColor, fillPreviewPixelRects: fills
   } as unknown as Parameters<typeof renderCanvasBrush>[0])
   expect(context.lineTo.mock.calls.some(([, y]) => y > document.height)).toBe(true)
+  if (inkMode === 'lock-alpha') expect(fills.mock.calls[0]?.[0].length).toBeGreaterThan(0)
   for (const [x, y, width, height] of context.rect.mock.calls as number[][]) {
     expect(x).toBeGreaterThanOrEqual(0); expect(y).toBeGreaterThanOrEqual(0)
     expect(x + width).toBeLessThanOrEqual(4); expect(y + height).toBeLessThanOrEqual(4)

@@ -170,6 +170,13 @@ export const recordRuntimeDiagnostic = (
 ): void => {
   if (!collectionEnabled) return
   const now = monotonicNow()
+  const eventDetail = normalizeDetail(detail)
+  // Preserve operation-specific fields when the optional workspace context exceeds the key budget.
+  if (includeContext) {
+    for (const [key, value] of Object.entries(currentContext())) {
+      if (!Object.hasOwn(eventDetail, key)) Object.defineProperty(eventDetail, key, { value, enumerable: true })
+    }
+  }
   publish({
     version: 1,
     sessionId,
@@ -178,10 +185,7 @@ export const recordRuntimeDiagnostic = (
     monotonicMs: Math.round(now * 100) / 100,
     kind,
     name: name.slice(0, MAX_DETAIL_STRING_LENGTH),
-    detail: normalizeDetail({
-      ...(includeContext ? currentContext() : {}),
-      ...normalizeDetail(detail)
-    })
+    detail: includeContext ? normalizeDetail(eventDetail) : eventDetail
   })
 }
 
@@ -204,7 +208,7 @@ export const configureRuntimeDiagnostics = (
 export const runtimeDiagnosticsActive = (): boolean => collectionEnabled && (sink !== null || watchdogInstalled)
 
 /** Synchronous, inclusive wall time only; never use this to time an awaited job. */
-export const measureRuntimeDiagnostic = <T>(name: string, action: () => T, detail?: () => RuntimeDiagnosticDetail): T => {
+export const measureRuntimeDiagnostic = <T>(name: string, action: () => T, detail?: () => RuntimeDiagnosticDetail, reportGroup?: (detail: RuntimeDiagnosticDetail) => string): T => {
   if (!runtimeDiagnosticsActive()) return action()
   const generation = collectionGeneration
   const start = monotonicNow()
@@ -225,13 +229,14 @@ export const measureRuntimeDiagnostic = <T>(name: string, action: () => T, detai
         try { spanDetail = normalizeDetail(detail?.()) } catch { spanDetail = { contextUnavailable: true } }
         recentSpans.push({ id: spanId, name, start, end, documentId: spanDetail.documentId ?? null, layerId: spanDetail.layerId ?? null })
         if (recentSpans.length > 128) recentSpans.shift()
-        const previous = spanReports.get(name)
+        const reportKey = reportGroup ? `${name}:${reportGroup(spanDetail)}` : name
+        const previous = spanReports.get(reportKey)
         if (!failed && previous && end - previous.at < 1000) {
           previous.suppressed += 1
           previous.maxMs = Math.max(previous.maxMs, durationMs)
         } else {
           if (spanReports.size >= 64 && !previous) spanReports.delete(spanReports.keys().next().value!)
-          spanReports.set(name, { at: end, suppressed: 0, maxMs: 0 })
+          spanReports.set(reportKey, { at: end, suppressed: 0, maxMs: 0 })
           recordRuntimeDiagnostic(failed ? 'error' : 'operation-stage', name, {
             ...spanDetail,
             ...(failed ? errorDetail(failure) : {}),
@@ -427,7 +432,7 @@ export const installRuntimeDiagnosticWatchdog = (options: RuntimeDiagnosticWatch
   }
 
   recordRuntimeDiagnostic('session', 'renderer.started', {
-    diagnosticRevision: 4,
+    diagnosticRevision: 5,
     hardwareConcurrency: navigator.hardwareConcurrency || 0,
     language: navigator.language,
     userAgent: navigator.userAgent

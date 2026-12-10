@@ -1,15 +1,14 @@
 import { rememberRecentColors } from '@/core/recent-colors'
-import { publishEditorEvent } from '@/core/extension-editor-events'
 import { eraseWorkspaceMatchingColor } from '@/store/workspace-magic-eraser'
 import { recordRuntimeDiagnostic } from '../core/runtime-diagnostics'
 import type { RasterLayer } from '@shared/types-layer'
-import type { RgbaColor } from '@shared/types-color'
 import type { SelectionMask } from '@shared/types-selection'
 import { isLayerEffectivelyLocked } from '@/core/document-model'
-import { createCompositePointSampler } from '@/core/document-composite'
-import { applyGradient, gradientRegionSelection, type GradientGeometryOptions } from '@/core/gradient'
+import { captureGradientContext, gradientContextMatches } from '@/store/pending-gradient-session'
+import { backgroundGradientFor, gradientInvalidated, startGradientBackground } from './canvas-gradient-background'
+import { applyGradient, type GradientGeometryOptions } from '@/core/gradient'
 import { DEFAULT_GRID_SETTINGS, snapPointToGrid } from '@/core/grid'
-import { floodFillSymmetric } from '@/core/tools-fill'
+import { hasOtherCanvasToolGesture } from '@/core/canvas-tool-gesture-lock'
 import { useWorkspace, type DocumentSession } from '@/store/workspace'
 import { activePaintLayer } from '@/store/workspace-session'
 import { selectionContains } from '@/core/selection'
@@ -17,6 +16,7 @@ import { CanvasInputState } from '@/core/canvas-input-controller'
 import { type CanvasDragState as DragState, type CanvasPoint as Point } from '@/core/canvas-input-contracts'
 import { canvasToolCursor } from '@/core/canvas-visuals'
 import { type FreeTileSourceEditRaster } from '@/core/free-tile-edit'
+import { beginBucketFill, type BucketInput } from './canvas-input-bucket'
 import { GradientPreviewCoverageCache } from './canvas-stage-helpers'
 
 interface Ports {
@@ -61,50 +61,17 @@ export function createFillCanvasInput(ports: Ports) {
     ports.invalidateCompositeRect(previewEdit.dirtyRect, [previewEdit.layerId])
     ports.draw()
   }
-  function beginFill({
-    session,
-    canEditLayer,
-    tilemapPixelEditBlocked,
-    point,
-    fillKind,
-    event,
-    pixelEditSelection,
-    gradientType,
-    activeColor,
-    editableLayer,
-    tilemapEditDragState,
-    activeBrushImage,
-    activeBrushTexture,
-    proceduralAntialiasStrength,
-    activeBrushPaintMode,
-    state
-  }: {
-    session: DocumentSession
+  function beginFill(input: BucketInput & {
     canEditLayer: boolean
     tilemapPixelEditBlocked: boolean
     point: Point
-    fillKind: import('@shared/types-brush').FillKind
-    event: React.PointerEvent<HTMLCanvasElement>
-    pixelEditSelection: SelectionMask | null
     gradientType: import('@shared/types-brush').GradientType
-    activeColor: (button?: number) => RgbaColor
-    editableLayer: RasterLayer
-    tilemapEditDragState:
-      | {
-          tilemapEditSelection: SelectionMask
-        }
-      | {
-          tilemapEditSelection?: undefined
-        }
-    activeBrushImage: import('@shared/types-brush').ImageBrush | null
-    activeBrushTexture: import('@shared/types-brush').BrushTexture
-    proceduralAntialiasStrength: number
-    activeBrushPaintMode: import('@shared/types-brush').BrushPaintMode
-    state: ReturnType<typeof useWorkspace.getState>
+    tilemapEditDragState: { tilemapEditSelection?: SelectionMask }
   }): boolean {
-    const { gridSnapActive, gradientPreviewCoverageCacheRef, inputRef, gradientStopsForButton, draw, symmetryCenter, t } = ports
+    const { session, canEditLayer, tilemapPixelEditBlocked, point, fillKind, event, pixelEditSelection, gradientType, activeColor, editableLayer, tilemapEditDragState } = input
+    const { gridSnapActive, gradientPreviewCoverageCacheRef, inputRef, gradientStopsForButton, draw } = ports
     if (session.tool === 'fill') {
-      if (!canEditLayer || tilemapPixelEditBlocked) return true
+      if (!canEditLayer || tilemapPixelEditBlocked || inputRef.current.drag || hasOtherCanvasToolGesture(event.pointerId)) return true
       const fillPoint = gridSnapActive ? snapPointToGrid(point, session.view.grid ?? DEFAULT_GRID_SETTINGS) : point
       if (fillKind === 'gradient' && (event.button === 0 || event.button === 2)) {
         if (pixelEditSelection && !selectionContains(pixelEditSelection, fillPoint.x, fillPoint.y)) return true
@@ -120,66 +87,21 @@ export function createFillCanvasInput(ports: Ports) {
           gradientSourceButton: event.button === 2 ? 2 : 0,
           gradientEndColor: event.button === 2 ? session.primaryColor : session.secondaryColor,
           gradientStops: gradientStopsForButton(event.button),
-          gradientPaintRegion: gradientRegionSelection(session.document, editableLayer, fillPoint, session.gradientTolerance, session.gradientContiguous, {
-            sourceColorAt: session.fillReference === 'visible-layers' ? createCompositePointSampler(session.document) : undefined,
-            connectivity: session.fillConnectivity
-          }),
           ...tilemapEditDragState
         }
+        const target = captureGradientContext(session)
+        const drag = inputRef.current.drag
+        const validTarget = () => {
+          const state = useWorkspace.getState()
+          const current = state.sessions.find(item => item.document.id === target.document.id)
+          return Boolean(current && gradientContextMatches(target, current)
+            && (inputRef.current.drag !== drag || state.activeId === target.document.id))
+        }
+        startGradientBackground(drag, session.document, editableLayer, fillPoint, session, ports.scheduleDraw, validTarget)
         draw()
         return true
       }
-      const operationProbe = window.__moonSpriteCanvasProbe
-      const profiler = operationProbe?.recordOperationStage
-        ? {
-            record: (stage: string, duration: number, detail?: Record<string, number | string | boolean>) =>
-              operationProbe.recordOperationStage?.(stage, duration, detail)
-          }
-        : undefined
-      const edit = floodFillSymmetric(
-        session.document,
-        editableLayer,
-        fillPoint.x,
-        fillPoint.y,
-        activeColor(event.button),
-        pixelEditSelection,
-        session.fillMode === 'contiguous',
-        activeBrushImage,
-        session.brushSize,
-        session.brushImageSettings,
-        activeBrushTexture,
-        session.brushTextureScale,
-        proceduralAntialiasStrength,
-        activeBrushPaintMode,
-        session.symmetryAxes,
-        symmetryCenter,
-        session.fillTolerance,
-        session.fillMode === 'contiguous' && session.fillGapClosing ? session.fillGapThreshold : 0,
-        profiler,
-        {
-          sourceColorAt: session.fillReference === 'visible-layers' ? createCompositePointSampler(session.document) : undefined,
-          connectivity: session.fillConnectivity,
-          patternBrushes: activeBrushImage && session.fillPatternBrushes?.some(brush => brush.id === activeBrushImage.id) ? session.fillPatternBrushes : undefined
-        },
-        session.fillPatternMode,
-        session.fillPatternSettings
-      )
-      if (edit) {
-        const commitStartedAt = operationProbe?.recordOperationStage ? performance.now() : 0
-        const historyLabel = activeBrushImage || activeBrushTexture !== 'solid'
-            ? t('canvas.history.brushFill')
-            : session.fillMode === 'contiguous'
-              ? t('canvas.history.contiguousFill')
-              : t('canvas.history.nonContiguousFill')
-        const committed = state.commitPixelEdit(edit, historyLabel)
-        if (committed) publishEditorEvent('fill.completed', session.document.id)
-        inputRef.current.drag = { kind: 'fill', color: activeColor(event.button), start: fillPoint, last: fillPoint, edit, fillHistoryLabel: historyLabel, fillHistoryCommitted: Boolean(committed), startedAt: Date.now() }
-        draw()
-        operationProbe?.recordOperationStage?.('bucket.prepare-total', performance.now() - commitStartedAt, {
-          points: edit.before.size + (edit.points?.count ?? 0),
-          runs: edit.runs?.length ?? 0
-        })
-      }
+      beginBucketFill(input, fillPoint, ports)
       return true
     }
     return false
@@ -232,6 +154,13 @@ export function createFillCanvasInput(ports: Ports) {
       let rasterMs = 0,
         historyMs = 0
       const moved = drag.start.x !== drag.last.x || drag.start.y !== drag.last.y
+      const background = backgroundGradientFor(drag)
+      if (gradientInvalidated(drag) || (background && (!background.checkTarget() || state.activeId !== session.document.id))) {
+        background?.finish(false)
+        draw()
+        return true
+      }
+      background?.finish(moved)
       const sourceEdit = freeTileSourceEditForDrag(drag)
       if (sourceEdit) {
         if (moved) {

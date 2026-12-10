@@ -3,7 +3,7 @@ import { createDocument, createLayer, getLayerStorageOrigin, setLayerStorageOrig
 import { cloneHistoryDocument, createLocalHistoryDelta, historyDocumentBytes, historyDocumentTransferView, hydrateLocalHistoryDelta } from './local-history-delta'
 import { assignRasterStorage, installRuntimeRaster, rasterStorageIdentity, readSurfacePackedLocal, rehydrateRuntimeRasterDocument, surfacePixelsMaterialized } from './runtime-raster'
 import { HistoryStack } from './history'
-import { publishedRaster } from './raster-storage/surface'
+import { initializeBlankTiledSurface, publishedRaster } from './raster-storage/surface'
 
 it.each(['rgba', 'indexed'] as const)('restores %s pixels in place without replacing other layers or shared cel storage', mode => {
   const before = createDocument('delta', 2000, 2000, mode)
@@ -187,9 +187,11 @@ it('transfers compact history tiles without invoking getters and does not reinst
 })
 // Exercise the native byte layout without escaping the published buffer.
 it.each(['rgba', 'indexed'] as const)('replays overlapping %s bytes across a tile seam and preserves the prior publication', mode => {
-  vi.stubEnv('VITE_MOONSPRITE_TILED_RASTER', '1')
-  try {
-    const doc = createDocument('tile seam', 65, 2, mode), layer = doc.layers[0], old = publishedRaster(layer)!
+  const doc = createDocument('tile seam', 65, 2, mode), layer = doc.layers[0]
+  initializeBlankTiledSurface(layer)
+  assignRasterStorage(doc.animation!.cels[0].surface!, layer)
+  {
+    const old = publishedRaster(layer)!
     const path = ['layers', '0', 'pixels'], origin = [{ x: 0, y: 0 }]
     const entry = hydrateLocalHistoryDelta(doc, { label: 'bytes', bytes: 10, invalidation: {kind: 'full'}, affectedLayerIds: [layer.id], requiresAnimationSelectionNormalization: false,
       origins: { before: origin, after: origin }, patches: [
@@ -201,5 +203,5 @@ it.each(['rgba', 'indexed'] as const)('replays overlapping %s bytes across a til
     expect(publishedRaster(doc.animation!.cels[0].surface!)).toBe(edited)
     entry.undo(); expect(publishedRaster(layer)?.readRegion(63,0,2,1)).toEqual(new Uint32Array(2))
     expect(old.read(63,0)).toBe(0); expect(edited.read(64,0)).toBe(0x3344)
-  } finally { vi.unstubAllEnvs() }
+  }
 })

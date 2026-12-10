@@ -1,6 +1,7 @@
+import { canvasInputWorkspace } from './canvas-replay-context'
 import { useEffect, useRef } from 'react'
 import type { SelectionRect } from '@shared/types-selection'
-import { useWorkspace, type DocumentSession } from '@/store/workspace'
+import type { DocumentSession } from '@/store/workspace'
 import { CANVAS_RESIZE_PREVIEW_EVENT } from '@/core/canvas-resize-preview'
 import { SLICE_PREVIEW_EVENT } from '@/core/slice-preview'
 import { type CanvasDragState as DragState, type CanvasPoint as Point } from '@/core/canvas-input'
@@ -61,7 +62,7 @@ export function useCanvasBoundsPreview(ports: Ports) {
     }
     const pending = pendingCanvasResizeRef.current
     pendingCanvasResizeRef.current = null
-    if (pending) useWorkspace.getState().setCanvasResizePreview(pending)
+    if (pending) canvasInputWorkspace(ports.session.document.id).setCanvasResizePreview(pending)
   }
 
   const scheduleCanvasResizePreview = (preview: NonNullable<DocumentSession['canvasResizePreview']>): void => {
@@ -73,7 +74,7 @@ export function useCanvasBoundsPreview(ports: Ports) {
       canvasResizeFrameRef.current = null
       const pending = pendingCanvasResizeRef.current
       pendingCanvasResizeRef.current = null
-      if (pending) useWorkspace.getState().setCanvasResizePreview(pending)
+      if (pending) canvasInputWorkspace(ports.session.document.id).setCanvasResizePreview(pending)
     })
   }
 

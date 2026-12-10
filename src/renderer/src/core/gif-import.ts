@@ -5,6 +5,12 @@ import { createDocument, createId } from './document-model'
 import { applyImportedRgbaPalette } from './imported-palette'
 import { translateCurrent as tr } from './localization'
 
+// Chat clients can expose GIF cache files with a static-image extension.
+// Inspect the signature before choosing a decoder that flattens animation.
+export const hasGifSignature = (data: Uint8Array): boolean => data.length >= 6
+  && data[0] === 0x47 && data[1] === 0x49 && data[2] === 0x46
+  && data[3] === 0x38 && (data[4] === 0x37 || data[4] === 0x39) && data[5] === 0x61
+
 export interface GifPatchFrame {
   dims: {
     left: number

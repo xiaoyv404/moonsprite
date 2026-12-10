@@ -1,3 +1,4 @@
+import { pendingRasterEditsDone } from '@/core/pending-solid-fill'
 import { loadEditorPreferences } from '@/core/file-preferences'
 import { beginRuntimeDiagnosticOperation, runtimeDiagnosticsActive } from '@/core/runtime-diagnostics'
 import type { WorkspaceRecoveryCommands } from './workspace-state'
@@ -48,7 +49,10 @@ export function createWorkspaceRecoveryCommands({ get, set , services: { recover
       }
       diagnostic?.mark('recording-flush-complete', { failed: flushFailed })
       try {
-        await recoveryService.autosave(window.moonSprite, dirty.map((session) => ({
+        // An in-flight stroke may have displayed partial pixels before publishing
+        // its revision. Pick up that document after commit in the next cycle.
+        const settled = dirty.filter(session => !pendingRasterEditsDone(session.document.id))
+        await recoveryService.autosave(window.moonSprite, settled.map((session) => ({
           id: session.recoveryOriginId ?? session.document.id,
           document: session.document,
           revision: session.revision,

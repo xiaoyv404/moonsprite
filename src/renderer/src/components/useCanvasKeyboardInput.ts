@@ -62,7 +62,6 @@ interface Ports {
   readonly activeDocumentId: string | null
   readonly onionSkinCacheRef: import('react').RefObject<OnionSkinCompositeCache>
   readonly liveViewRef: import('react').RefObject<import('@shared/types-view').ViewState>
-  readonly applyRotationStyle: (_view: import('@shared/types-view').ViewState) => void
   readonly updateRotationIndicator: (rotation: number, visible: boolean) => void
   readonly canvasRef: import('react').RefObject<HTMLCanvasElement | null>
   readonly selectionCrosshair: boolean
@@ -395,7 +394,6 @@ export function useCanvasKeyboardInput(ports: Ports) {
         const drag = ports.inputRef.current.drag
         if (drag?.kind === 'rotate-view') {
           ports.liveViewRef.current = { ...ports.liveViewRef.current, rotation: 0 }
-          ports.applyRotationStyle(ports.liveViewRef.current)
           ports.updateRotationIndicator(0, true)
           useWorkspace.getState().setView({ rotation: 0 })
           ports.scheduleDraw()

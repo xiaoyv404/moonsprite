@@ -1,5 +1,5 @@
-import { createCompositePointSampler } from '@/core/document-composite'
-import { gradientRegionSelection } from '@/core/gradient'
+import type { CanvasDragState, CanvasPoint } from '@/core/canvas-input-contracts'
+import type { RasterLayer } from '@shared/types-layer'
 import { isLayerEffectivelyLocked } from '@/core/document-model'
 import type { PendingGradient } from '@/core/canvas-gradient-confirmation'
 import { activePaintLayer } from './workspace-session'
@@ -22,14 +22,11 @@ export function gradientContextMatches(context: ReturnType<typeof captureGradien
 
 // Keep the original seed: moving the gradient handles changes its geometry,
 // not the color-matched region selected when drawing began.
-export function refreshPendingGradientRegion(pending: PendingGradient, session: DocumentSession): void {
+export function refreshPendingGradientRegion(pending: PendingGradient, session: DocumentSession,
+  requestRegion: (drag: CanvasDragState, layer: RasterLayer, seed: CanvasPoint) => void): void {
   const key = `${session.gradientTolerance}:${session.gradientContiguous}:${session.fillReference}:${session.fillConnectivity}`
   if (pending.regionKey === key) return
   const seed = pending.regionOrigin ?? pending.drag.start
-  pending.drag.gradientPaintRegion = gradientRegionSelection(session.document, pending.targetLayer, seed,
-    session.gradientTolerance, session.gradientContiguous, {
-      sourceColorAt: session.fillReference === 'visible-layers' ? createCompositePointSampler(session.document) : undefined,
-      connectivity: session.fillConnectivity
-    })
+  requestRegion(pending.drag, pending.targetLayer, seed)
   pending.regionKey = key
 }

@@ -32,10 +32,11 @@ it.each([
   const canvas = document.createElement('canvas')
   const scheduleDraw = vi.fn(), scheduleOverlay = vi.fn()
   const ports = { session, inputRef: { current: input }, liveViewRef: { current: session.view },
-    brushPreviewMode: 'full-edge', drawingBrushPreviewEnabled: true, scheduleDraw
+    brushPreviewMode: 'full-edge', drawingBrushPreviewEnabled: true, scheduleDraw, requestBrushFrame: scheduleOverlay
   } as unknown as Parameters<typeof useCanvasBrushOverlay>[0]
   const { result } = renderHook(() => useCanvasBrushOverlay(ports))
   scheduleDraw.mockClear()
+  scheduleOverlay.mockClear()
   const move = createCanvasPointerMove({
     inputRef: { current: input }, liveInputSession: () => session, canvasRef: { current: canvas },
     liveViewRef: { current: session.view }, pressureAdapterRef: { current: new PointerPressureAdapter() },
@@ -80,11 +81,22 @@ it.each(['pencil', 'eraser'] as const)('keeps solid %s hover and drawing on the 
     stageSize: () => ({ width: 1200, height: 800 }), stageDisplaySize: () => ({ width: 1200, height: 800 }), interfaceScale: 1,
     repeatedDocumentPointsAt: () => ({ local: input.pointer.point, repeated: input.pointer.point, offset: { x: 0, y: 0 } }),
     rotationIndicatorPosition: 'view', optimizedRotationEnabled: false, snapBrushPointToGrid: (p: unknown) => p,
-    scheduleDraw: vi.fn(), activeToolBrushSize: 8
+    scheduleDraw: vi.fn(), requestBrushFrame: vi.fn(), activeToolBrushSize: 8
   } as unknown as Parameters<typeof useCanvasBrushOverlay>[0]
   const { result } = renderHook(() => useCanvasBrushOverlay(ports))
   result.current.brushPreviewCanvasRef.current = canvas
+  const draw = () => {
+    const state = useWorkspace.getState()
+    result.current.drawBrushPreviewOverlay(session, state.sessions.find(s => s.document.id === state.activeId))
+  }
   expect(result.current.brushPreviewOverlaySupported(session)).toBe(true)
+  if (tool === 'pencil') {
+    session.inkMode = 'lock-alpha'
+    expect(result.current.brushPreviewOverlaySupported(session)).toBe(false) // filled cursor needs the underlying pixel
+    Object.assign(ports, { brushPreviewMode: 'edge' })
+    expect(result.current.brushPreviewOverlaySupported(session)).toBe(true)
+    Object.assign(ports, { brushPreviewMode: 'full-edge' }); session.inkMode = 'simple'
+  }
   input.shiftLinePreview = true
   expect(result.current.brushPreviewOverlaySupported(session)).toBe(false)
   input.shiftLinePreview = false
@@ -113,7 +125,7 @@ it.each(['pencil', 'eraser'] as const)('keeps solid %s hover and drawing on the 
     move({ ...event, nativeEvent: event, currentTarget: canvas } as unknown as Parameters<typeof move>[0])
     expect(input.pointer.point.x).toBe(clientX)
     if (tool === 'pencil') {
-      act(() => result.current.brushPreviewDrawRef.current())
+      act(draw)
       expect(segment).toHaveBeenLastCalledWith(session.lastPencilPoint, { x: clientX, y: 128 })
       expect(context.rect.mock.calls.some(([, , width]) => width > session.brushSize * session.view.zoom)).toBe(true)
       context.rect.mockClear()
@@ -143,31 +155,31 @@ it.each(['pencil', 'eraser'] as const)('keeps solid %s hover and drawing on the 
     expect(result.current.brushPreviewOverlaySupported(session)).toBe(true)
   }
 
-  act(() => result.current.brushPreviewDrawRef.current())
+  act(draw)
   expect(context.stroke).toHaveBeenCalledOnce()
   expect(context.fill).toHaveBeenCalledTimes(tool === 'eraser' ? 0 : 1)
   context.rect.mockClear()
   context.moveTo.mockClear()
   context.lineTo.mockClear()
   input.pointer.point = { x: 258, y: 128 }
-  act(() => result.current.brushPreviewDrawRef.current())
+  act(draw)
   const fillRight = Math.max(...context.rect.mock.calls.map(([x, , width]) => x + width))
   const outlineRight = Math.max(...[...context.moveTo.mock.calls, ...context.lineTo.mock.calls].map(([x]) => x))
   expect(outlineRight).toBeGreaterThan(fillRight)
   context.rect.mockClear()
   context.stroke.mockClear()
   input.pointer.point = { x: 260, y: 128 }
-  act(() => result.current.brushPreviewDrawRef.current())
+  act(draw)
   expect(context.rect).not.toHaveBeenCalled()
   expect(context.stroke).toHaveBeenCalledOnce()
   input.pointer.point = { x: 128, y: 128 }
   context.moveTo.mockClear()
   context.lineTo.mockClear()
-  act(() => result.current.brushPreviewDrawRef.current())
+  act(draw)
   const oldOutline = [...context.moveTo.mock.calls, ...context.lineTo.mock.calls]
   context.clearRect.mockClear()
   input.pointer.point = { x: 140, y: 140 }
-  act(() => result.current.brushPreviewDrawRef.current())
+  act(draw)
   const [x, y, width, height] = context.clearRect.mock.lastCall!
   expect(width * height).toBeLessThan(80 * 80)
   for (const [px, py] of oldOutline) { expect(px).toBeGreaterThan(x); expect(px).toBeLessThan(x + width); expect(py).toBeGreaterThan(y); expect(py).toBeLessThan(y + height) }
@@ -176,33 +188,33 @@ it.each(['pencil', 'eraser'] as const)('keeps solid %s hover and drawing on the 
     return Math.max(...xs) - Math.min(...xs)
   }
   context.moveTo.mockClear()
-  act(() => result.current.brushPreviewDrawRef.current())
+  act(draw)
   const oldWidth = outlineWidth()
   context.rect.mockClear()
   input.modifierBrushSize = { x: 0, y: 0, size: 8 }
   queueCanvasBrushSize(input, session, 12, canvas, true)
   context.moveTo.mockClear()
-  act(() => result.current.brushPreviewDrawRef.current())
+  act(draw)
   expect(outlineWidth()).toBeGreaterThan(oldWidth)
   expect(session.brushSize).toBe(8)
   act(() => flushCanvasBrushSize(input))
   input.modifierBrushSize = null
   const snapSize = vi.spyOn(ports, 'snapBrushPointToGrid').mockImplementation(point => point)
   session.brushDynamics.effects.size = { ...session.brushDynamics.effects.size, sensor: 'pressure', outputMin: 25 }
-  act(() => result.current.brushPreviewDrawRef.current())
+  act(draw)
   expect(snapSize.mock.lastCall?.[1]).toBe(Math.max(1, Math.round(session.brushSize * 0.25)))
   input.drag = { kind: 'draw', start: { x: 140, y: 140 }, last: { x: 140, y: 140 }, lastBrushSize: 4, edit: {} } as CanvasInputState['drag']
   expect(result.current.brushPreviewOverlaySupported(session)).toBe(true)
   input.pointer.point = { x: 140, y: 128 }
   context.moveTo.mockClear()
-  act(() => result.current.brushPreviewDrawRef.current())
+  act(draw)
   const initialOutlineX = Math.max(...context.moveTo.mock.calls.map(([x]) => x))
   expect(snapSize.mock.lastCall?.[1]).toBe(4)
   context.moveTo.mockClear()
   const heldMove = { clientX: 258, clientY: 128, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, buttons: 1, pointerId: 1, pointerType: 'mouse', pressure: 0 }
   move({ ...heldMove, nativeEvent: heldMove, currentTarget: canvas } as unknown as Parameters<typeof move>[0])
   expect(scheduleOverlay).toHaveBeenCalledOnce()
-  act(() => result.current.brushPreviewDrawRef.current())
+  act(draw)
   expect(Math.max(...context.moveTo.mock.calls.map(([x]) => x))).toBeGreaterThan(initialOutlineX)
   scheduleOverlay.mockClear()
   input.pointer.point = { x: 128, y: 128 }
@@ -219,11 +231,11 @@ it.each(['pencil', 'eraser'] as const)('keeps solid %s hover and drawing on the 
     input.pointer.point = { x: 128, y: 128 }
   }
   context.fill.mockClear()
-  act(() => result.current.brushPreviewDrawRef.current())
+  act(draw)
   expect(context.fill).not.toHaveBeenCalled()
   input.pointer.visible = false
   context.stroke.mockClear()
-  act(() => result.current.brushPreviewDrawRef.current())
+  act(draw)
   expect(context.stroke).not.toHaveBeenCalled()
   const other = sessionFromDocument(createDocument('other canvas', 256, 256, 'rgba'))
   Object.assign(other, { tool, brushSize: 24, inkMode: 'simple', brushTexture: 'solid' })
@@ -231,7 +243,7 @@ it.each(['pencil', 'eraser'] as const)('keeps solid %s hover and drawing on the 
   input.pointer.visible = true
   input.drag = null
   context.moveTo.mockClear()
-  act(() => result.current.brushPreviewDrawRef.current())
+  act(draw)
   expect(outlineWidth()).toBeGreaterThan(oldWidth * 2)
   expect(useWorkspace.getState().activeId).toBe(other.document.id)
 })

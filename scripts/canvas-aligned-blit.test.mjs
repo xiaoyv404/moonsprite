@@ -149,7 +149,9 @@ test('repeated bitmap pixels, brush rectangles and pointer hits agree without se
   const read = path => stripTypeScriptTypes(readFileSync(path, 'utf8'))
   const geometry = url(read('src/renderer/src/core/canvas-render-plan.ts').replace(/import\s*\{[^}]*\}\s*from\s*'\.\/view-geometry'\s*;?/, ''))
   const blitter = url(read('src/renderer/src/components/canvas-composite-cache-blitter.ts').replace('@/core/canvas-render-plan', geometry))
-  const browser = await chromium.launch({ headless: true, executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' })
+  const executablePath = [process.env.MOONSPRITE_CHROME_PATH, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Google/Chrome/Application/chrome.exe'].filter(Boolean).find(existsSync)
+  const browser = await chromium.launch({ headless: true, executablePath })
   try {
     const page = await browser.newPage()
     const results = await page.evaluate(async ({ geometry, blitter }) => {

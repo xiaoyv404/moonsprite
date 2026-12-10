@@ -29,7 +29,7 @@ import { expandSelectionToTilemapCells } from '@/core/tilemap'
 import selectionPivotIcon from '@/assets/pixel-icons/selection-pivot.svg'
 import { PolygonPathPreviewRenderCache, SELECTION_PIVOT_ICON_SIZE, selectedTextBoxForSession, SELECTION_PIVOT_ICON_OFFSET } from './canvas-stage-helpers'
 interface Ports {
-  readonly selectionOverlayDrawRef: import('react').RefObject<() => void>
+  readonly requestSelectionFrame: () => void
   readonly canvasRef: import('react').RefObject<HTMLCanvasElement | null>
   readonly selectionCanvasRef: import('react').RefObject<HTMLCanvasElement | null>
   readonly session: DocumentSession
@@ -76,20 +76,19 @@ export function useCanvasSelectionOverlay(ports: Ports) {
 
   useEffect(() => {
     const image = new Image(SELECTION_PIVOT_ICON_SIZE, SELECTION_PIVOT_ICON_SIZE)
-    image.onload = () => ports.selectionOverlayDrawRef.current()
+    image.onload = () => ports.requestSelectionFrame()
     image.src = selectionPivotIcon
     selectionPivotImageRef.current = image
     return () => {
       image.onload = null
       if (selectionPivotImageRef.current === image) selectionPivotImageRef.current = null
     }
-  }, [])
+  }, [ports.session.document.id])
 
-  const drawSelectionOverlay = (): void => {
+  const drawSelectionOverlay = (currentSession: DocumentSession): void => {
     const canvas = ports.canvasRef.current
     const overlay = ports.selectionCanvasRef.current
     if (!canvas || !overlay) return
-    const currentSession = useWorkspace.getState().sessions.find((item) => item.document.id === ports.session.document.id) ?? ports.session
     const selectionDrag = canvasGestureForPreview(ports.inputRef.current.drag)
     const textBoxTransform = currentSession.textBoxTransform
     const activeTextBoxDrag =
@@ -339,14 +338,12 @@ export function useCanvasSelectionOverlay(ports: Ports) {
     }
   }
 
-  ports.selectionOverlayDrawRef.current = drawSelectionOverlay
-
   const selectionOverlayAnimated = Boolean(ports.session.selection || selectedTextBoxForSession(ports.session))
 
   useEffect(() => {
     if (!selectionOverlayAnimated) return
     const renderSelection = (): void => {
-      ports.selectionOverlayDrawRef.current()
+      ports.requestSelectionFrame()
       const currentSession = useWorkspace.getState().sessions.find((item) => item.document.id === ports.session.document.id)
       if (currentSession?.selection || (currentSession && selectedTextBoxForSession(currentSession)))
         selectionTimerRef.current = window.setTimeout(renderSelection, 160)

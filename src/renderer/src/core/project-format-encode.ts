@@ -28,7 +28,8 @@ import {
   type ManifestAnimation,
   type ProjectManifest
 } from './project-format-manifest-types'
-import { encodeRuntimeRasterData, encodeSparseRasterData, toU8 } from './project-format-raster'
+import { encodeRuntimeRasterData, encodeSparseRasterData, encodeTiledRasterData, toU8 } from './project-format-raster-encode'
+import { publishedRaster } from './raster-storage/surface'
 import { manifestTilemapFromData, manifestFreeTilesFromData } from './project-format-manifest'
 import { createSavedProjectPreview } from './project-save-preview'
 import { buildTimelapseManifest } from './project-format-timelapse-encode'
@@ -154,8 +155,11 @@ export const createProjectArchiveFiles = (document: SpriteDocument, options: Pro
         return result
       }
     }
+    const version = publishedRaster(surface)
     const runtime = runtimeRasterForSurface(surface)
-    const encoded = runtime && storage === runtime ? encodeRuntimeRasterData(runtime) : encodeSparseRasterData(surface.pixels, surface.format, surface.width, surface.height)
+    const encoded = version ? encodeTiledRasterData(version)
+      : runtime && storage === runtime ? encodeRuntimeRasterData(runtime)
+      : encodeSparseRasterData(surface.pixels, surface.format, surface.width, surface.height)
     const dataFile = encoded.encoding === 'sparse-tiles-v1' ? `${preferredFile}.tiles` : preferredFile
     files[dataFile] = encoded.data
     const raster = {

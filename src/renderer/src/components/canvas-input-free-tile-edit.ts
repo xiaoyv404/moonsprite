@@ -5,7 +5,10 @@ import type { RasterLayer } from '@shared/types-layer'
 import type { RgbaColor } from '@shared/types-color'
 import type { SelectionMask, SelectionRect } from '@shared/types-selection'
 import { createCompositePointSampler } from '@/core/document-composite'
-import { beginPixelEdit, revertPixelEdit } from '@/core/history'
+import { beginPixelEdit } from '@/core/history'
+import { brushEditParent } from '@/core/tools-pixel-edit-state'
+import { unionSelectionRects } from '@/core/document-composite-plan'
+import { repaintIsoStrokeTail } from './canvas-iso-stroke'
 import { gradientRegionSelection } from '@/core/gradient'
 import { DEFAULT_GRID_SETTINGS, snapPointToGrid } from '@/core/grid'
 import { paintLine } from '@/core/tools-brush'
@@ -418,6 +421,52 @@ export function createFreeTileEditCanvasInput(ports: Ports) {
       let previous = drag.freeTileLastLocal ? { ...drag.freeTileLastLocal } : { x: previousPoint.x - drag.freeTileEditOrigin.x, y: previousPoint.y - drag.freeTileEditOrigin.y }
       let previousSize = drag.lastBrushSize ?? session.brushSize
       let previousOpacity = drag.lastOpacityScale ?? 1
+      const paintIsoSegment: Parameters<typeof repaintIsoStrokeTail>[2] = (from, to, edit) => {
+        const origin = drag.freeTileEditOrigin!
+        const localFrom = { x: from.x - origin.x, y: from.y - origin.y }
+        const localTo = { x: to.x - origin.x, y: to.y - origin.y }
+        const fromColor = from.color ?? drag.color ?? activeColor()
+        const toColor = to.color ?? fromColor
+        paintLine(
+          drag.freeTileEditDocument!,
+          drag.freeTileEditLayer!,
+          edit,
+          localFrom.x,
+          localFrom.y,
+          localTo.x,
+          localTo.y,
+          session.brushSize,
+          fromColor,
+          drag.freeTileEditSelection ?? null,
+          session.brushShape,
+          activeBrushTexture,
+          session.brushTextureScale,
+          activeBrushImage,
+          session.brushImageSettings,
+          proceduralAntialiasStrength,
+          activeBrushPaintMode,
+          drag.patternOrigin,
+          'balanced',
+          undefined,
+          undefined,
+          drag.colorReplacement,
+          {
+            fromSize: from.size ?? session.brushSize,
+            toSize: to.size ?? session.brushSize,
+            fromOpacityScale: from.opacityScale ?? 1,
+            toOpacityScale: to.opacityScale ?? 1,
+            fromAngle: from.angle ?? 0,
+            toAngle: to.angle ?? 0,
+            fromColor,
+            toColor,
+            gradient: brushLineGradient(from.gradient, to.gradient)
+          },
+          'off',
+          activeBrushDither,
+          optimizedRotationEnabled,
+          session.inkMode
+        )
+      }
       if (drag.isoAlignedStroke && drag.isoGridPointer) {
         for (const sample of pointerSamples) {
           const documentPoint = repeatedDocumentPointsAt(sample.clientX, sample.clientY, true, true)?.local ?? null
@@ -434,50 +483,8 @@ export function createFreeTileEditCanvasInput(ports: Ports) {
           const strokes = advanceIsoGridBrushEdges(drag, documentPoint, targetDynamics)
           for (const stroke of strokes) {
             growFreeTileStrokeRaster(drag, stroke.from, stroke.to, Math.max(session.brushSize, stroke.from.size ?? 1, stroke.to.size ?? 1), activeBrushImage)
-            const localFrom = { x: stroke.from.x - drag.freeTileEditOrigin.x, y: stroke.from.y - drag.freeTileEditOrigin.y }
-            const localTo = { x: stroke.to.x - drag.freeTileEditOrigin.x, y: stroke.to.y - drag.freeTileEditOrigin.y }
-            const fromColor = stroke.from.color ?? drag.color ?? activeColor()
-            const toColor = stroke.to.color ?? fromColor
-            paintLine(
-              drag.freeTileEditDocument,
-              drag.freeTileEditLayer,
-              drag.edit,
-              localFrom.x,
-              localFrom.y,
-              localTo.x,
-              localTo.y,
-              session.brushSize,
-              fromColor,
-              drag.freeTileEditSelection ?? null,
-              session.brushShape,
-              activeBrushTexture,
-              session.brushTextureScale,
-              activeBrushImage,
-              session.brushImageSettings,
-              proceduralAntialiasStrength,
-              activeBrushPaintMode,
-              drag.patternOrigin,
-              'balanced',
-              undefined,
-              undefined,
-              drag.colorReplacement,
-              {
-                fromSize: stroke.from.size ?? session.brushSize,
-                toSize: stroke.to.size ?? session.brushSize,
-                fromOpacityScale: stroke.from.opacityScale ?? 1,
-                toOpacityScale: stroke.to.opacityScale ?? 1,
-                fromAngle: stroke.from.angle ?? 0,
-                toAngle: stroke.to.angle ?? 0,
-                fromColor,
-                toColor,
-                gradient: brushLineGradient(stroke.from.gradient, stroke.to.gradient)
-              },
-              'off',
-              activeBrushDither,
-              optimizedRotationEnabled,
-              session.inkMode
-            )
-            previous = localTo
+            paintIsoSegment(stroke.from, stroke.to, drag.edit)
+            previous = { x: stroke.to.x - drag.freeTileEditOrigin.x, y: stroke.to.y - drag.freeTileEditOrigin.y }
             previousSize = stroke.to.size ?? session.brushSize
             previousOpacity = stroke.to.opacityScale ?? 1
             drag.last = { x: stroke.to.x, y: stroke.to.y }
@@ -502,56 +509,15 @@ export function createFreeTileEditCanvasInput(ports: Ports) {
           pathChanged = Boolean(advanceIsoBrushPath(drag, documentPoint, targetDynamics)) || pathChanged
         }
         if (pathChanged && drag.path && drag.path.length > 1) {
-          revertPixelEdit(drag.freeTileEditDocument, drag.edit)
-          drag.edit = beginPixelEdit(drag.freeTileEditLayer.id)
-          for (let index = 1; index < drag.path.length; index += 1) {
+          for (let index = (drag.isoStableSegmentCount ?? 0) + 1; index < drag.path.length; index += 1) {
             const from = drag.path[index - 1]
             const to = drag.path[index]
             growFreeTileStrokeRaster(drag, from, to, Math.max(session.brushSize, from.size ?? 1, to.size ?? 1), activeBrushImage)
-            const localFrom = { x: from.x - drag.freeTileEditOrigin.x, y: from.y - drag.freeTileEditOrigin.y }
-            const localTo = { x: to.x - drag.freeTileEditOrigin.x, y: to.y - drag.freeTileEditOrigin.y }
-            const fromColor = from.color ?? drag.color ?? activeColor()
-            const toColor = to.color ?? fromColor
-            paintLine(
-              drag.freeTileEditDocument,
-              drag.freeTileEditLayer,
-              drag.edit,
-              localFrom.x,
-              localFrom.y,
-              localTo.x,
-              localTo.y,
-              session.brushSize,
-              fromColor,
-              drag.freeTileEditSelection ?? null,
-              session.brushShape,
-              activeBrushTexture,
-              session.brushTextureScale,
-              activeBrushImage,
-              session.brushImageSettings,
-              proceduralAntialiasStrength,
-              activeBrushPaintMode,
-              drag.patternOrigin,
-              'balanced',
-              undefined,
-              undefined,
-              drag.colorReplacement,
-              {
-                fromSize: from.size ?? session.brushSize,
-                toSize: to.size ?? session.brushSize,
-                fromOpacityScale: from.opacityScale ?? 1,
-                toOpacityScale: to.opacityScale ?? 1,
-                fromAngle: from.angle ?? 0,
-                toAngle: to.angle ?? 0,
-                fromColor,
-                toColor,
-                gradient: brushLineGradient(from.gradient, to.gradient)
-              },
-              'off',
-              activeBrushDither,
-              optimizedRotationEnabled,
-              session.inkMode
-            )
           }
+          repaintIsoStrokeTail(drag.freeTileEditDocument, drag, paintIsoSegment)
+          // The source snapshot and its history entry use the full stroke bounds.
+          const prefixBounds = brushEditParent(drag.edit)?.dirtyRect
+          if (prefixBounds) drag.edit.dirtyRect = drag.edit.dirtyRect ? unionSelectionRects(prefixBounds, drag.edit.dirtyRect) : { ...prefixBounds }
           const endpoint = drag.path.at(-1)!
           previous = { x: endpoint.x - drag.freeTileEditOrigin.x, y: endpoint.y - drag.freeTileEditOrigin.y }
           previousSize = endpoint.size ?? session.brushSize

@@ -15,7 +15,7 @@ export function localHistoryDocumentShape(document: SpriteDocument): string {
     const runtime = lazyRuntimeRasterForSurface(surface)
     const tiled = tiledContentIdentity(surface), key = tiled ?? runtime ?? surface.pixels.buffer
     if (!aliases.has(key)) aliases.set(key, aliases.size)
-    return [aliases.get(key), tiled || runtime ? 0 : surface.pixels.byteOffset, tiled ? surface.width * surface.height * 4 : runtime ? 0 : surface.pixels.byteLength]
+    return [aliases.get(key), tiled || runtime ? 0 : surface.pixels.byteOffset, tiled || runtime ? surface.width * surface.height * 4 : surface.pixels.byteLength]
   }
   return JSON.stringify([
     document.width, document.height, document.colorMode, document.pixelFormat, document.palette,
@@ -65,6 +65,8 @@ export function captureCommittedHistoryDelta(document: SpriteDocument, entry: Hi
     if (other.pixels.byteOffset !== surface.pixels.byteOffset || other.pixels.byteLength !== surface.pixels.byteLength) return []
     return [candidate.path]
   })
+  const stroke = edit.strokePatches
+  if (stroke && surface.format !== 'rgba') return null
   const patches: LocalHistoryDelta['patches'] = []
   const add = (x: number, y: number, width: number, before: Uint8Array, after: Uint8Array): boolean => {
     x -= origin.x; y -= origin.y
@@ -89,8 +91,9 @@ export function captureCommittedHistoryDelta(document: SpriteDocument, entry: Hi
   for (let i = 0; i < edit.runXs.length; i++) if (!add(edit.runXs[i], edit.runYs[i], edit.runLengths[i], packed(edit.runBefore[i], edit.runLengths[i]), packed(edit.runAfter[i], edit.runLengths[i]))) return null
   for (let i = 0; i < edit.xs.length; i++) if (!add(edit.xs[i], edit.ys[i], 1, packed(edit.before[i], 1), packed(edit.after[i], 1))) return null
   const origins = document.layers.map(getLayerStorageOrigin)
-  return { patches, origins: { before: origins, after: origins }, label: entry.label,
-    bytes: patches.reduce((sum, patch) => sum + (patch.before as Uint8Array).byteLength + (patch.after as Uint8Array).byteLength, 0),
+  return { patches, ...(stroke && { stroke: { path, aliases: aliases.length > 1 ? aliases : undefined,
+    target: { width: surface.width, height: surface.height, origin }, patches: stroke } }), origins: { before: origins, after: origins }, label: entry.label,
+    bytes: (stroke?.bytes ?? 0) + patches.reduce((sum, patch) => sum + (patch.before as Uint8Array).byteLength + (patch.after as Uint8Array).byteLength, 0),
     invalidation: entry.invalidation ?? { kind: 'full' }, affectedLayerIds: entry.affectedLayerIds ?? [layer.id], requiresAnimationSelectionNormalization: false,
     ...(cel ? { snapshotFrameId: timeline!.activeFrameId, celTarget: { index: celIndex, id: cel.id, layerId: cel.layerId, frameId: cel.frameId } } : {}) }
 }

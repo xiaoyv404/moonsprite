@@ -12,7 +12,7 @@ import { DEFAULT_GRID_SETTINGS, snapSelectionTranslationToGrid } from '@/core/gr
 import { alignmentThresholdForZoom, resolveAlignment } from '@/core/alignment'
 import { useWorkspace, type DocumentSession } from '@/store/workspace'
 import { type CanvasDragState as DragState, type CanvasPoint as Point } from '@/core/canvas-input'
-import { CanvasClickFlashCache } from './canvas-click-flash'
+import { CanvasClickFlashCache, presentCanvasClickFlash } from './canvas-click-flash'
 import { canvasMoveLayerContentPreview } from '@/components/canvas-move-selection'
 import { layerIdsInVisualStackOrder } from '@/core/layer-panel-layout'
 import { FREE_TILE_INSTANCE_FLASH_EVENT, type FreeTileInstanceFlashDetail } from '@/components/free-tile-instance-events'
@@ -221,6 +221,15 @@ export function useCanvasLayerFeedback(ports: Ports) {
     moveLayerClickFlashRef,
     moveLayerClickFlashTimerRef,
     freeTileInstanceFlashRef,
+    didPresentFlash(flash: MoveLayerClickFlash) {
+      if (moveLayerClickFlashRef.current !== flash || !presentCanvasClickFlash(flash, performance.now())) return
+      moveLayerClickFlashTimerRef.current = window.setTimeout(() => {
+        if (moveLayerClickFlashRef.current !== flash) return
+        moveLayerClickFlashRef.current = null
+        moveLayerClickFlashTimerRef.current = null
+        ports.scheduleDraw()
+      }, flash.duration)
+    },
     topEditableLayerAt,
     alignmentDragFields,
     alignedDragTranslation,

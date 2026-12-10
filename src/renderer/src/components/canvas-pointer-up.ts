@@ -1,3 +1,4 @@
+import { canvasInputWorkspace } from './canvas-replay-context'
 import { createNavigationCanvasInput } from './canvas-input-navigation'
 import { shortcutLabels } from '@/locales/shortcut-labels'
 import { currentAppLocale } from '@/core/localization'
@@ -115,7 +116,7 @@ export function createCanvasPointerUp(ports: Ports) {
       const finalCenter = drag.center
       if (drag.previewFrame !== null) cancelAnimationFrame(drag.previewFrame)
       symmetryDragRef.current = null
-      if (finalCenter) useWorkspace.getState().setSymmetryCenter(finalCenter)
+      if (finalCenter) canvasInputWorkspace(session.document.id).setSymmetryCenter(finalCenter)
       if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
       updateCursor(event)
       draw()
@@ -141,7 +142,7 @@ export function createCanvasPointerUp(ports: Ports) {
     flushSelectionPreview(drag)
     if (adjustmentPreviewEditRef.current && !selectionPreviewWasPending) prepareAdjustmentPreviewEdit(session.document.id)
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
-    const state = useWorkspace.getState()
+    const state = canvasInputWorkspace(session.document.id)
     if (drag.kind === 'magic-eraser') {
       if (drag.previewEdit) state.commitPixelEdit(drag.previewEdit, shortcutLabels(currentAppLocale())['tool.magicEraser'])
       updateCursor(event)
@@ -154,7 +155,7 @@ export function createCanvasPointerUp(ports: Ports) {
     if (drag.kind === 'move-selection-pivot' && selectionInput.endPivot({ drag, state, event })) return
     if (drag.kind === 'sample-color' && samplingInput.endSample({ drag, event, state, session })) return
     if (drag.kind === 'gradient' && (ports.deferGradient(drag, session) || fillInput.endGradient({ drag, session, state }))) return
-    if (drag.kind === 'fill' && drag.edit) {
+    if (drag.kind === 'fill') {
       scheduleDraw()
       return
     }

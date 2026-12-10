@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { backgroundGradientFor, gradientInvalidated, startGradientBackground } from './canvas-gradient-background'
 import type { RefObject, PointerEvent } from 'react'
 import type { CanvasDragState, CanvasInputState, CanvasPoint } from '@/core/canvas-input'
 import { gradientEditHandle, pendingGradientFor, setPendingGradient, type GradientEditHandle, type PendingGradient } from '@/core/canvas-gradient-confirmation'
@@ -41,10 +42,14 @@ export function useCanvasGradientConfirmation(ports: Ports) {
   }
   const cancel = () => {
     releaseHandle()
+    const pending = pendingGradientFor(session.document.id)
+    if (pending) backgroundGradientFor(pending.drag)?.finish(false)
     context.current = null
     setPendingGradient(session.document.id, null)
     live.current.scheduleDraw()
   }
+  const refreshRegion = (pending: PendingGradient, session: DocumentSession) => refreshPendingGradientRegion(pending, session,
+    (drag, layer, seed) => startGradientBackground(drag, session.document, layer, seed, session, scheduleDraw))
   const valid = (current: DocumentSession | undefined) => Boolean(current && context.current && gradientContextMatches(context.current, current))
   const apply = (): boolean => {
     const state = useWorkspace.getState()
@@ -56,7 +61,7 @@ export function useCanvasGradientConfirmation(ports: Ports) {
     pending.committing = true
     releaseHandle()
     try {
-      refreshPendingGradientRegion(pending, current)
+      refreshRegion(pending, current)
       live.current.fillInput.endGradient({ drag: pending.drag, session: current, state, targetLayer: pending.targetLayer, selection: pending.selection })
       cancel()
       return true
@@ -67,8 +72,14 @@ export function useCanvasGradientConfirmation(ports: Ports) {
   }
   const defer = (drag: CanvasDragState, released: DocumentSession): boolean => {
     if (ports.mode !== 'confirm' || drag.freeTilePlacementEdit) return false
+    const background = backgroundGradientFor(drag)
+    if (gradientInvalidated(drag) || (background && (!background.checkTarget() || useWorkspace.getState().activeId !== released.document.id))) {
+      background?.finish(false)
+      scheduleDraw()
+      return true
+    }
     // A click with no extent is not an editable gradient and must not lock tools.
-    if (drag.start.x === drag.last.x && drag.start.y === drag.last.y) { scheduleDraw(); return true }
+    if (drag.start.x === drag.last.x && drag.start.y === drag.last.y) { backgroundGradientFor(drag)?.finish(false); scheduleDraw(); return true }
     drag.gradientRotationStart = undefined
     drag.marqueeResizeStart = undefined
     context.current = captureGradientContext(released)
@@ -106,7 +117,7 @@ export function useCanvasGradientConfirmation(ports: Ports) {
       pending.drag.marqueeResizeStart = undefined
       ports.updateGradientDragGeometry(pending.drag, pending.drag.last, { altKey: false, ctrlKey: false, metaKey: false, shiftKey: Boolean(pending.drag.constrain) })
     }
-    refreshPendingGradientRegion(pending, session)
+    refreshRegion(pending, session)
     scheduleDraw()
   }, [session.document.id, session.primaryColor, session.secondaryColor, session.gradientStops, session.gradientFreeform,
     session.gradientTolerance, session.gradientContiguous, session.fillReference, session.fillConnectivity, session.gradientType, session.gradientDither])

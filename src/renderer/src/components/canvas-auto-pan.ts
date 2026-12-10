@@ -17,10 +17,9 @@ export function createCanvasAutoPan(ports: {
       height: number
     }
   ) => DocumentSession['view']
-  applyRotationStyle: (_view: import('@shared/types-view').ViewState) => void
 }) {
   return ({ event }: { event: React.PointerEvent<HTMLCanvasElement> }) => {
-    const { inputRef, stageSize, stagePoint, liveViewRef, rotationIndicatorPosition, constrainCanvasView, applyRotationStyle } = ports
+    const { inputRef, stageSize, stagePoint, liveViewRef, rotationIndicatorPosition, constrainCanvasView } = ports
     const autoPanDrag = inputRef.current.drag
     if (
       autoPanDrag &&
@@ -57,7 +56,6 @@ export function createCanvasAutoPan(ports: {
         const delta = viewPanDeltaFromScreen(-screenX, -screenY, view.rotation, rotationIndicatorPosition, view.mirrored, view.mirroredVertical)
         liveViewRef.current = constrainCanvasView({ ...view, panX: view.panX + delta.x, panY: view.panY + delta.y })
         useWorkspace.getState().setView({ panX: liveViewRef.current.panX, panY: liveViewRef.current.panY })
-        applyRotationStyle(liveViewRef.current)
       }
     }
   }

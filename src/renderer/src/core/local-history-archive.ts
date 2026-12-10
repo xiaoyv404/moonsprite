@@ -168,7 +168,11 @@ export function encodeHistoryDelta(delta: LocalHistoryDelta): Uint8Array {
     files[file] = new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     return { bufferFile: file, type: Object.prototype.toString.call(value).slice(8, -1) }
   }
-  files['delta.json'] = strToU8(JSON.stringify({ ...delta, patches: delta.patches.map(patch => ({ ...patch, before: encodeValue(patch.before), after: encodeValue(patch.after) })) }))
+  const stroke = delta.stroke && { ...delta.stroke, patches: { ...delta.stroke.patches,
+    chunks: delta.stroke.patches.chunks.map(chunk => ({ count: chunk.count, geometry: chunk.geometry,
+      indices: encodeValue(chunk.indices), before: encodeValue(chunk.before), after: encodeValue(chunk.after) }))
+  } }
+  files['delta.json'] = strToU8(JSON.stringify({ ...delta, stroke, patches: delta.patches.map(patch => ({ ...patch, before: encodeValue(patch.before), after: encodeValue(patch.after) })) }))
   return zipSync(files, { level: 6 })
 }
 
@@ -189,6 +193,29 @@ export function decodeHistoryDelta(archive: Uint8Array): LocalHistoryDelta {
   if (!Array.isArray(delta.patches) || !Array.isArray(delta.affectedLayerIds) || !Number.isFinite(delta.bytes) || delta.bytes < 0 || !delta.invalidation || !['full', 'region'].includes(delta.invalidation.kind)) throw new Error('无效的历史差分索引')
   for (const side of ['before', 'after'] as const) {
     if (!Array.isArray(delta.origins?.[side]) || delta.origins[side].some(origin => !Number.isFinite(origin.x) || !Number.isFinite(origin.y))) throw new Error('无效的历史差分坐标')
+  }
+  if (delta.stroke) {
+    const { path, aliases, patches, target } = delta.stroke
+    const validGeometry = (g: typeof target) => g && Number.isSafeInteger(g.width) && g.width > 0 && Number.isSafeInteger(g.height) && g.height > 0 &&
+      g.width * g.height <= 2 ** 32 && Number.isSafeInteger(g.origin?.x) && Number.isSafeInteger(g.origin?.y)
+    if (!validPath(path) || aliases && (!Array.isArray(aliases) || !aliases.every(validPath)) ||
+      !validGeometry(target) || !validGeometry(patches) || !Array.isArray(patches.chunks)) throw new Error('无效的笔画历史数据')
+    let count = 0, bytes = 0
+    for (const chunk of patches.chunks) {
+      if (!Number.isSafeInteger(chunk.count) || chunk.count < 1) throw new Error('无效的笔画历史长度')
+      for (const key of ['indices', 'before', 'after'] as const) {
+        const words = decodeValue(chunk[key])
+        if (!(words instanceof Uint32Array) || words.length < chunk.count) throw new Error('无效的笔画历史像素')
+        chunk[key] = words
+        bytes += words.byteLength
+      }
+      const geometry = chunk.geometry ?? patches
+      if (!validGeometry(geometry) || chunk.indices.subarray(0, chunk.count).some(i => i >= geometry.width * geometry.height)) throw new Error('无效的笔画历史坐标')
+      count += chunk.count
+      bytes += 128
+    }
+    patches.bytes = bytes
+    patches.count = count
   }
   for (const patch of delta.patches) {
     if (!validPath(patch.path) || (patch.aliases && (!Array.isArray(patch.aliases) || !patch.aliases.every(validPath))) || (patch.offset !== undefined && (!Number.isSafeInteger(patch.offset) || patch.offset < 0))) throw new Error('无效的历史差分路径')

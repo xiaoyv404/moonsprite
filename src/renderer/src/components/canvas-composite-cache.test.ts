@@ -201,6 +201,33 @@ describe('CanvasCompositeCache', () => {
     }
   })
 
+  it.each(['full view', 'playback', 'smooth sampling'])('finishes a partially initialized backing before %s', finish => {
+    const document = createDocument('cropped cold surface', 768, 512, 'rgba')
+    const pixels = document.layers[0].pixels
+    for (let i = 0; i < pixels.length; i += 4) pixels.set([i % 251, 73, 129, 255], i)
+    const cache = new CanvasCompositeCache(), context = makeContext(), frameId = document.animation!.activeFrameId
+    const composite = vi.spyOn(compositing, 'compositeRegion')
+    const viewport = { fromX: 100, fromY: 80, toX: 300, toY: 200 }
+    draw(cache, document, context, viewport)
+    expect(composite.mock.calls.map(call => call.slice(1, 5))).toEqual([[100, 80, 200, 120]])
+    expect(cache.previewSource(document, frameId, 1, false)).toBeNull()
+    const backing = context.drawImage.mock.lastCall![0] as MockOffscreenCanvas
+    composite.mockClear()
+    draw(cache, document, context, viewport)
+    expect(composite).not.toHaveBeenCalled()
+    draw(cache, document, context, { ...viewport, fromX: 120, toX: 320 })
+    expect(composite.mock.calls.map(call => call.slice(1, 5))).toEqual([[300, 80, 20, 120]])
+    draw(cache, document, context, finish === 'full view' ? {} : { ...viewport,
+      animationPlayback: finish === 'playback', imageSmoothingEnabled: finish === 'smooth sampling' })
+    expect(cache.previewSource(document, frameId, 1, false)?.dirtyRects).toEqual([])
+    expect(backing.pixels.every((value, index) => value === pixels[index])).toBe(true)
+    if (finish === 'playback') {
+      const consumer = new CanvasCompositeCache()
+      draw(consumer, document, context, { animationPlayback: true, animationConsumerOnly: true })
+      expect(context.drawImage.mock.lastCall![0]).toBe(backing)
+    }
+  })
+
   it('initializes only a bounded window for a first small viewport on a large document', () => {
     const document = createDocument('bounded first paint', 2048, 2048, 'rgba', false)
     writeLayerColor(document, document.layers[0], 900 * 2048 + 900, { r: 21, g: 97, b: 173, a: 255 })

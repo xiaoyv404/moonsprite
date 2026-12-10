@@ -3,6 +3,7 @@ import type { RgbaColor } from '@shared/types-color'
 import type { SelectionMask, SelectionQuad, SelectionRect } from '@shared/types-selection'
 import type { SpriteDocument } from '@shared/types-document'
 import { pixelEditHasChanges, revertPixelEdit } from './history'
+import { brushEditParent } from './tools-pixel-edit-state'
 import {
   restoreSelectionTranslationPreview
 } from './tools-selection-transform-translation'
@@ -72,9 +73,10 @@ export const revertCancelledCanvasDragPixelChanges = (document: SpriteDocument, 
   if (!edit) return false
   const changed = pixelEditHasChanges(edit)
   revertPixelEdit(document, edit)
-  if (drag.kind === 'draw' && drag.perfectPixelCommittedEdit) {
-    const committedChanged = pixelEditHasChanges(drag.perfectPixelCommittedEdit)
-    revertPixelEdit(document, drag.perfectPixelCommittedEdit)
+  const prefix = drag.kind === 'draw' && (drag.perfectPixelCommittedEdit ?? brushEditParent(edit))
+  if (prefix) {
+    const committedChanged = pixelEditHasChanges(prefix)
+    revertPixelEdit(document, prefix)
     return changed || committedChanged
   }
   return changed

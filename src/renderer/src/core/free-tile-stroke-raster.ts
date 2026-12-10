@@ -4,6 +4,7 @@ import type { RasterLayer } from '@shared/types-layer'
 import type { SelectionMask, SelectionRect } from '@shared/types-selection'
 import { expandLayerToRect, setLayerStorageOrigin } from './document-model'
 import type { PixelEdit } from './history'
+import { relatedBrushEdit } from './tools-pixel-edit-state'
 import {
   brushCoverageByEdit, brushPaintBaselineByEdit, lastBrushStampByEdit, solidPointRecorderByEdit,
   BRUSH_COVERAGE_CHUNK_BITS, BRUSH_COVERAGE_CHUNK_MASK, BRUSH_COVERAGE_CHUNK_SIZE
@@ -49,41 +50,46 @@ export function growFreeTileStrokeRaster(
     values.clear()
     for (const [index, value] of entries) values.set(remap(index), value)
   }
-  remapValues(edit.before)
-  remapValues(edit.after)
-  if (edit.points) for (let i = 0; i < edit.points.count; i++) edit.points.indices[i] = remap(edit.points.indices[i])
-  if (edit.runs) edit.runs = edit.runs.flatMap(run => {
-    const runs: NonNullable<PixelEdit['runs']> = []
-    for (let offset = 0; offset < run.length;) {
-      const index = run.index + offset, length = Math.min(run.length - offset, oldWidth - index % oldWidth)
-      runs.push({ ...run, index: remap(index), length })
-      offset += length
-    }
-    return runs
-  })
   const shifted = new Set<Point>()
   const shift = (point: Point | SelectionRect | undefined | null): void => {
     if (point && !shifted.has(point)) { point.x += dx; point.y += dy; shifted.add(point) }
   }
-  shift(edit.denseRegion)
-  shift(edit.dirtyRect)
-  const baseline = brushPaintBaselineByEdit.get(edit)
-  if (baseline) remapValues(baseline)
-  const coverages = brushCoverageByEdit.get(edit)
-  if (coverages) for (const coverage of coverages.values()) {
-    const chunks = new Map<number, Uint16Array>()
-    for (const [chunkIndex, chunk] of coverage.chunks) for (let i = 0; i < chunk.length; i++) {
-      if (!chunk[i]) continue
-      const index = remap((chunkIndex << BRUSH_COVERAGE_CHUNK_BITS) + i), key = index >> BRUSH_COVERAGE_CHUNK_BITS
-      let target = chunks.get(key)
-      if (!target) { target = new Uint16Array(BRUSH_COVERAGE_CHUNK_SIZE); chunks.set(key, target) }
-      target[index & BRUSH_COVERAGE_CHUNK_MASK] = chunk[i]
+  const remapEdit = (edit: PixelEdit): void => {
+    remapValues(edit.before)
+    remapValues(edit.after)
+    if (edit.points) for (let i = 0; i < edit.points.count; i++) edit.points.indices[i] = remap(edit.points.indices[i])
+    if (edit.runs) edit.runs = edit.runs.flatMap(run => {
+      const runs: NonNullable<PixelEdit['runs']> = []
+      for (let offset = 0; offset < run.length;) {
+        const index = run.index + offset, length = Math.min(run.length - offset, oldWidth - index % oldWidth)
+        runs.push({ ...run, index: remap(index), length })
+        offset += length
+      }
+      return runs
+    })
+    shift(edit.denseRegion)
+    shift(edit.dirtyRect)
+    const baseline = brushPaintBaselineByEdit.get(edit)
+    if (baseline) remapValues(baseline)
+    const coverages = brushCoverageByEdit.get(edit)
+    if (coverages) for (const coverage of coverages.values()) {
+      const chunks = new Map<number, Uint16Array>()
+      for (const [chunkIndex, chunk] of coverage.chunks) for (let i = 0; i < chunk.length; i++) {
+        if (!chunk[i]) continue
+        const index = remap((chunkIndex << BRUSH_COVERAGE_CHUNK_BITS) + i), key = index >> BRUSH_COVERAGE_CHUNK_BITS
+        let target = chunks.get(key)
+        if (!target) { target = new Uint16Array(BRUSH_COVERAGE_CHUNK_SIZE); chunks.set(key, target) }
+        target[index & BRUSH_COVERAGE_CHUNK_MASK] = chunk[i]
+      }
+      coverage.chunks = chunks
     }
-    coverage.chunks = chunks
+    // These geometry caches refer to the old stride/local coordinates.
+    lastBrushStampByEdit.delete(edit)
+    solidPointRecorderByEdit.delete(edit)
   }
-  // These geometry caches refer to the old stride/local coordinates.
-  lastBrushStampByEdit.delete(edit)
-  solidPointRecorderByEdit.delete(edit)
+  remapEdit(edit)
+  const related = relatedBrushEdit(edit)
+  if (related) remapEdit(related)
   document.width = layer.width
   document.height = layer.height
   layer.offsetX = 0

@@ -7,6 +7,7 @@ import { detachRuntimeRaster, lazyRuntimeRasterForSurface, rehydrateRuntimeRaste
 import { projectHistoryAnimationFrame, resolveAnimationCel } from './animation'
 import { replaceRasterPixels, withRasterByteEdit } from './raster-packed-edit'
 import { publishedRaster, tiledContentIdentity } from './raster-storage/surface'
+import { replayRasterStrokePatches, type RasterStrokeGeometry, type RasterStrokePatches } from './raster-stroke-patches'
 import type { RuntimeRasterTiles } from '@shared/types-raster'
 
 export function prepareHistoryDocument(source: SpriteDocument): SpriteDocument {
@@ -87,6 +88,7 @@ export interface LocalHistoryDelta {
   snapshotFrameId?: string
   celTarget?: { index: number; id: string; layerId: string; frameId: string }
   patches: Patch[]
+  stroke?: { path: Path; aliases?: Path[]; target: RasterStrokeGeometry; patches: RasterStrokePatches }
   origins: { before: Array<{ x: number; y: number }>; after: Array<{ x: number; y: number }> }
   label: string
   bytes: number
@@ -183,7 +185,7 @@ export function compileLocalHistoryDelta(before: SpriteDocument, after: SpriteDo
 }
 
 export function hydrateLocalHistoryDelta(target: SpriteDocument, delta: LocalHistoryDelta): HistoryEntry {
-  const { patches, origins, ...metadata } = delta
+  const { patches, origins, stroke, ...metadata } = delta
   const affected = new Set(delta.affectedLayerIds)
   const resolve = (root: unknown, path: Path): unknown => {
     return path.reduce<unknown>((value, key) => {
@@ -250,6 +252,15 @@ export function hydrateLocalHistoryDelta(target: SpriteDocument, delta: LocalHis
       }
     }
     flush()
+    if (stroke) {
+      for (const path of stroke.aliases ?? [stroke.path]) {
+        const targetSurface = rasterAt(path)
+        if (!targetSurface || targetSurface.format !== 'rgba' || targetSurface.width !== stroke.target.width || targetSurface.height !== stroke.target.height) throw new Error('无效的笔画历史图层')
+        replayRasterStrokePatches(targetSurface, stroke.patches, side, stroke.target.origin)
+        marked.add(targetSurface)
+        if (!publishedRaster(targetSurface)) changedBuffers.add(targetSurface.pixels.buffer)
+      }
+    }
     // Other legacy views can still alias the same backing buffer, even at different offsets.
     const legacyAlias = (s: AnimationCelSurface) => changedBuffers.size > 0 && !lazyRuntimeRasterForSurface(s) && changedBuffers.has(s.pixels.buffer)
     for (const cel of target.animation?.cels ?? []) if (cel.surface && !marked.has(cel.surface) && !publishedRaster(cel.surface) && legacyAlias(cel.surface)) markRasterSurfaceContentChanged(cel.surface)

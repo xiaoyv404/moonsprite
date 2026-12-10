@@ -165,6 +165,7 @@
   "src/renderer/src/core/document-composite-region.ts": 125,
   "src/renderer/src/core/document-composite-sampling.ts": 325,
   "src/renderer/src/core/project-format-manifest-types.ts": 350,
+  "src/renderer/src/core/project-format-raster-encode.ts": 175,
   "src/renderer/src/core/project-format-raster.ts": 275,
   "src/renderer/src/core/project-format-manifest.ts": 425,
   "src/renderer/src/core/project-format-save.ts": 450,

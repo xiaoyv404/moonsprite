@@ -1,3 +1,4 @@
+import { hasPendingRasterStroke } from '@/core/pending-solid-fill'
 import { isWorkspaceResizing, recordWorkspaceResizeStage } from './workspace-resize'
 import { measureRuntimeDiagnostic } from '../core/runtime-diagnostics'
 import { documentDiagnosticDetail } from '../core/document-diagnostics'
@@ -194,7 +195,7 @@ export function renderCanvasContent({
           imageSmoothingEnabled: smoothPixelSampling,
           imageSmoothingQuality: pixelSamplingQuality,
           fastViewPreview: viewPreviewActive,
-          liveRasterEdit: activeDrag?.kind === 'draw' || activeDrag?.kind === 'airbrush' || activeDrag?.kind === 'liquify' || activeDrag?.kind === 'smooth',
+          liveRasterEdit: hasPendingRasterStroke(document.id) || activeDrag?.kind === 'draw' || activeDrag?.kind === 'airbrush' || activeDrag?.kind === 'liquify' || activeDrag?.kind === 'smooth',
           animationPlayback: currentSession.animationPlaying,
           devicePixelRatio: deviceScale,
           movingLayerIds:

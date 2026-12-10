@@ -4,7 +4,8 @@ import type { RasterLayer } from '@shared/types-layer'
 import type { SpriteDocument } from '@shared/types-document'
 import { beginRuntimeDiagnosticOperation, runtimeDiagnosticsActive } from './runtime-diagnostics'
 import { assignTiledStorage, bindDecodedPublication, forgetTiledBinding, publishedRaster, tiledContentIdentity } from './raster-storage/surface'
-import type { TiledRaster } from './raster-storage/tiled'
+import { TiledRaster } from './raster-storage/tiled'
+import { yieldBrowserTask } from './task-yield'
 
 type RasterSurface = RasterLayer | AnimationCelSurface
 type RasterPixels = Uint8ClampedArray | Uint32Array
@@ -18,6 +19,18 @@ interface RuntimeRasterState {
 
 const states = new WeakMap<object, RuntimeRasterState>()
 const materializedByRuntime = new WeakMap<RuntimeRasterTiles, RasterPixels>()
+// Legacy accessors sharing a runtime already share its materialized buffer. Keep
+// those aliases together when a worker stroke promotes it to tiled storage.
+const aliasesByRuntime = new WeakMap<RuntimeRasterTiles, Set<WeakRef<RasterSurface>>>()
+const releaseAlias = new FinalizationRegistry<{ aliases: Set<WeakRef<RasterSurface>>; ref: WeakRef<RasterSurface> }>(({ aliases, ref }) => aliases.delete(ref))
+const aliasRegistrations = new WeakMap<RasterSurface, { aliases: Set<WeakRef<RasterSurface>>; ref: WeakRef<RasterSurface> }>()
+const unregisterAlias = (surface: RasterSurface): void => {
+  const prior = aliasRegistrations.get(surface)
+  if (!prior) return
+  prior.aliases.delete(prior.ref)
+  releaseAlias.unregister(prior.ref)
+  aliasRegistrations.delete(surface)
+}
 const rgbaVisibleTiles = new WeakMap<RuntimeRasterTiles, Map<number, boolean>>()
 const indexedVisibleTiles = new WeakMap<RuntimeRasterTiles, WeakMap<object, Map<number, boolean>>>()
 const rgbaVisibleBounds = new WeakMap<RuntimeRasterTiles, RuntimeRasterVisibleBounds | null>()
@@ -77,6 +90,7 @@ const installAccessor = (surface: RasterSurface, state: RuntimeRasterState): voi
       return state.pixels
     },
     set(value: RasterPixels): void {
+      unregisterAlias(surface)
       state.pixels = value
       state.runtime = null
       delete surface.runtimeRaster
@@ -86,6 +100,13 @@ const installAccessor = (surface: RasterSurface, state: RuntimeRasterState): voi
 
 export const installRuntimeRaster = (surface: RasterSurface, runtime: RuntimeRasterTiles): void => {
   forgetTiledBinding(surface)
+  unregisterAlias(surface)
+  const aliases = aliasesByRuntime.get(runtime) ?? new Set<WeakRef<RasterSurface>>()
+  aliasesByRuntime.set(runtime, aliases)
+  const ref = new WeakRef(surface), registration = { aliases, ref }
+  aliases.add(ref)
+  aliasRegistrations.set(surface, registration)
+  releaseAlias.register(surface, registration, ref)
   surface.runtimeRaster = runtime
   installAccessor(surface, { runtime, pixels: null })
 }
@@ -105,6 +126,7 @@ export const prepareRuntimeRasterDocumentForTransfer = (document: SpriteDocument
   const prepare = (surface: RasterSurface): void => {
     const state = states.get(surface)
     if (!state?.runtime) return
+    unregisterAlias(surface)
     const materialized = state.pixels ?? materializedByRuntime.get(state.runtime)
     if (materialized) {
       Object.defineProperty(surface, 'pixels', {
@@ -144,8 +166,65 @@ export const rasterStorageIdentity = (surface: RasterSurface): object => {
 }
 
 export function installDecodedPublication(surface: RasterSurface, version: TiledRaster): void {
+  unregisterAlias(surface)
   states.delete(surface)
   bindDecodedPublication(surface, version)
+}
+
+/** Pack an immutable publication into the sparse transfer form read-only
+ * consumers already accept. Never touches the published pixels. */
+export function sparseRuntimeForPublication(version: TiledRaster): RuntimeRasterTiles {
+  const { width, height, format, tileSize } = version
+  const tiles = [...version.tiles()]
+  const data = new Uint8Array(tiles.reduce((total, tile) => total + tile.byteLength, 0))
+  const tileOffsets = new Int32Array(Math.ceil(width / tileSize) * Math.ceil(height / tileSize))
+  let offset = 0
+  for (const tile of tiles) {
+    const words = version.copyTile(tile.index)
+    if (!words) continue
+    tileOffsets[tile.index] = offset + 1
+    data.set(new Uint8Array(words.buffer, words.byteOffset, words.byteLength), offset)
+    offset += tile.byteLength
+  }
+  return { kind: 'sparse-tiles-v1', format, width, height, tileSize, tileOffsets, data }
+}
+
+/** Build a private tiled version in bounded batches, then switch all live
+ * aliases together. Cancellation before adoption leaves the lazy source intact. */
+export function prepareRasterStrokePublication(layer: RasterSurface, signal: AbortSignal, current: () => boolean): Promise<void> | undefined {
+  const runtime = lazyRuntimeRasterForSurface(layer)
+  if (!runtime) return
+  const check = () => {
+    if (signal.aborted || !current() || lazyRuntimeRasterForSurface(layer) !== runtime) throw new DOMException('Raster preparation superseded', 'AbortError')
+  }
+  return (async () => {
+    check()
+    const { width, height, format } = runtime
+    const columns = Math.ceil(width / 64), slots = columns * Math.ceil(height / 64)
+    const builder = TiledRaster.decodedTileBuilder(width, height, format)
+    let deadline = performance.now() + 3, copied = 0
+    for (let slot = 0; slot < slots; slot++) {
+      if (runtime.tileSize !== 64 || runtime.tileOffsets[slot]) {
+        const x = slot % columns * 64, y = Math.floor(slot / columns) * 64
+        const words = readSurfacePackedRegion(layer, x, y, Math.min(64, width - x), Math.min(64, height - y))
+        if (words.some(Boolean)) builder.add(slot, words)
+        copied += words.byteLength
+      }
+      if (copied >= 262144 || performance.now() >= deadline) {
+        await yieldBrowserTask()
+        check()
+        deadline = performance.now() + 3
+        copied = 0
+      }
+    }
+    check()
+    const aliases = aliasesByRuntime.get(runtime)
+    installDecodedPublication(layer, builder.finish())
+    if (aliases) for (const ref of aliases) {
+      const alias = ref.deref()
+      if (alias && alias !== layer && lazyRuntimeRasterForSurface(alias) === runtime) assignRasterStorage(alias, layer)
+    }
+  })()
 }
 
 export const surfacePixelsMaterialized = (surface: RasterSurface): boolean => {
@@ -157,6 +236,7 @@ export const surfacePixelsMaterialized = (surface: RasterSurface): boolean => {
 export const materializeSurfacePixels = (surface: RasterSurface): RasterPixels => surface.pixels
 
 export const detachRuntimeRaster = (surface: RasterSurface): RasterPixels => {
+  unregisterAlias(surface)
   const pixels = surface.pixels
   const state = states.get(surface)
   if (state) {
@@ -168,7 +248,7 @@ export const detachRuntimeRaster = (surface: RasterSurface): RasterPixels => {
 }
 
 export const assignRasterStorage = (target: RasterSurface, source: RasterSurface, copyPixels = false): void => {
-  if (assignTiledStorage(target, source, copyPixels)) { states.delete(target); return }
+  if (assignTiledStorage(target, source, copyPixels)) { unregisterAlias(target); states.delete(target); return }
   const runtime = !copyPixels ? runtimeRasterForSurface(source) : null
   if (runtime && !materializedByRuntime.has(runtime)) installRuntimeRaster(target, runtime)
   else target.pixels = copyPixels ? source.pixels.slice() as RasterPixels : source.pixels
@@ -382,6 +462,41 @@ export const readSurfaceRgbaRegion = (surface: RasterSurface, x: number, y: numb
     output.set(surface.pixels.subarray(sourceOffset, sourceOffset + (right - left) * 4), targetOffset)
   }
   return output
+}
+
+/** Visibility of one tile in every storage form. Dense, lazy and published
+ * layers answer without allocating a full bitmap or demoting a publication. */
+export const layerTileHasVisiblePixels = (
+  surface: RasterSurface, tileX: number, tileY: number, tileSize: number,
+  opaquePaletteIds?: ReadonlySet<number>, opaqueLookup?: Uint8Array
+): boolean => {
+  if (tileSize === runtimeRasterForSurface(surface)?.tileSize) {
+    const runtime = runtimeTileHasVisiblePixels(surface, tileX, tileY, opaquePaletteIds)
+    if (runtime !== null) return runtime
+  }
+  const columns = Math.ceil(surface.width / tileSize)
+  const fromX = tileX * tileSize, fromY = tileY * tileSize
+  const toX = Math.min(surface.width, fromX + tileSize), toY = Math.min(surface.height, fromY + tileSize)
+  const version = publishedRaster(surface)
+  const accepts = (word: number) => opaqueLookup ? opaqueLookup[word] === 1 : Boolean(opaquePaletteIds?.has(word))
+  if (version && tileSize === version.tileSize) {
+    const index = tileY * columns + tileX
+    return surface.format === 'rgba'
+      ? version.tileHasWord(index, word => (word >>> 24) !== 0)
+      : version.tileHasWord(index, accepts)
+  }
+  for (let y = fromY; y < toY; y += 1) {
+    if (surface.format === 'rgba') {
+      for (let index = (y * surface.width + fromX) * 4 + 3, end = (y * surface.width + toX) * 4; index < end; index += 4) {
+        if (surface.pixels[index] > 0) return true
+      }
+    } else {
+      for (let index = y * surface.width + fromX, end = y * surface.width + toX; index < end; index += 1) {
+        if (accepts(surface.pixels[index])) return true
+      }
+    }
+  }
+  return false
 }
 
 export const runtimeTileHasVisiblePixels = (surface: RasterSurface, tileX: number, tileY: number, opaquePaletteIds?: ReadonlySet<number>): boolean | null => {

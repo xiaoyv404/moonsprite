@@ -23,7 +23,7 @@ let active: { wait: Intervals; handler: Intervals; invalidTimestamps: number } |
 let running = false
 
 /** Wrap only the outer canvas router; internally routed chord transitions are one input. */
-export function captureRasterPointer<T extends { timeStamp: number }>(handler: (event: T) => void): (event: T) => void {
+export function captureRasterPointer<T extends { timeStamp: number }, R>(handler: (event: T) => R): (event: T) => R {
   return event => {
     const capture = active
     if (!capture) return handler(event)
@@ -31,7 +31,7 @@ export function captureRasterPointer<T extends { timeStamp: number }>(handler: (
     const stamp = event.timeStamp > start ? event.timeStamp - performance.timeOrigin : event.timeStamp
     if (event.timeStamp > 0 && stamp >= 0 && stamp <= start) capture.wait.add(stamp, start)
     else capture.invalidTimestamps++
-    try { handler(event) } finally { capture.handler.add(start, performance.now()) }
+    try { return handler(event) } finally { capture.handler.add(start, performance.now()) }
   }
 }
 

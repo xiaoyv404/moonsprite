@@ -4,15 +4,38 @@ import { decodeDocumentFileAsync } from '../document-files'
 import { createDocument, createLayerMask, duplicateLayer, readLayerMaskDisplayColorAt, readLayerVisibleColorAt } from '../document-model'
 import { renderLayerMaskThumbnailPixels } from '../animation-thumbnail'
 import { compositeDocument } from '../document-composite-region'
-import { encodeProject, encodeProjectSaveAsync } from '../project-format'
+import { decodeProject, encodeProject, encodeProjectAsync, encodeProjectSaveAsync } from '../project-format'
 import { withPackedRasterPointEdit } from '../raster-packed-edit'
-import { publishedRaster, tiledContentIdentity } from './surface'
+import { prepareRasterStrokePublication } from '../raster-stroke-patches'
+import { lazyRuntimeRasterForSurface, readSurfacePackedRegion } from '../runtime-raster'
+import { initializeBlankTiledSurface, publishedRaster, tiledContentIdentity } from './surface'
 
-const flag = 'VITE_MOONSPRITE_TILED_RASTER'
 afterEach(() => vi.unstubAllEnvs())
 
+it('opens every project layer on tiled storage so the first stroke needs no conversion', async () => {
+  const doc = createDocument('first stroke', 128, 96, 'rgba')
+  withPackedRasterPointEdit(doc.layers[0], edit => edit.write(0, 0xff112233))
+  const opened = await decodeDocumentFileAsync(encodeProject(doc, { includePreview: false }), 'first-stroke.moonsprite')
+  for (const layer of opened.layers) {
+    expect(publishedRaster(layer)).toBeTruthy()
+    expect(lazyRuntimeRasterForSurface(layer)).toBeNull()
+    expect(prepareRasterStrokePublication(layer, new AbortController().signal, () => true)).toBeUndefined()
+  }
+  expect(readSurfacePackedRegion(opened.layers[0], 0, 0, 1, 1)).toEqual(Uint32Array.of(0xff112233))
+})
+
+it('encodes a published layer without materializing or demoting it', async () => {
+  const doc = createDocument('encode tiled', 128, 96, 'rgba'), layer = doc.layers[0]
+  initializeBlankTiledSurface(layer)
+  for (const cel of doc.animation!.cels) if (cel.surface) cel.surface.pixels = layer.pixels
+  withPackedRasterPointEdit(layer, edit => edit.write(70, 0xff445566))
+  const version = publishedRaster(layer)
+  const archive = await encodeProjectAsync(doc, { includePreview: false })
+  expect(publishedRaster(layer)).toBe(version)
+  expect(readSurfacePackedRegion(decodeProject(archive).layers[0], 70, 0, 1, 1)).toEqual(Uint32Array.of(0xff445566))
+})
+
 it('keeps the reopened mask and translucent source published during isolated display, thumbnail and composition', async () => {
-  vi.stubEnv(flag, '1')
   const doc = createDocument('mask', 66, 1, 'rgba'), layer = doc.layers[0], cel = doc.animation!.cels[0]
   layer.opacity = 0.5
   withPackedRasterPointEdit(layer, e => { for (let x = 0; x < 66; x++) e.write(x, 0xff563412) })
@@ -31,7 +54,6 @@ it('keeps the reopened mask and translucent source published during isolated dis
 })
 
 it.each(['rgba', 'indexed'] as const)('opens %s linked frames and layers without binding the independent frame to their owner', async format => {
-  vi.stubEnv(flag, '0')
   const doc = createDocument('decode links', 128, 64, format), source = doc.layers[0]
   const firstWord = format === 'indexed' ? 1 : 0xff123456, nextWord = format === 'indexed' ? 2 : 0xff223344
   withPackedRasterPointEdit(source, edit => edit.write(0, firstWord))
@@ -42,9 +64,6 @@ it.each(['rgba', 'indexed'] as const)('opens %s linked frames and layers without
   const peer = duplicateLayer(doc, source.id)
   cloneAnimationCelsForLayer(doc, source.id, peer)
   const file = encodeProject(doc, { includePreview: false }), path = 'linked.moonsprite'
-  const legacy = await decodeDocumentFileAsync(file, path)
-  expect(publishedRaster(legacy.layers[0])).toBeNull()
-  vi.stubEnv(flag, '1')
   const opened = await decodeDocumentFileAsync(file, path), layer = opened.layers.find(l => l.id === source.id)!
   const at = (id: string, frame: string) => animationCelAt(opened.animation!, id, frame)!.surface!
   const owner = tiledContentIdentity(layer), copyOwner = tiledContentIdentity(at(source.id, copy))

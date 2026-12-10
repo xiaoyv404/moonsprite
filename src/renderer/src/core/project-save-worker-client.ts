@@ -1,6 +1,5 @@
 import type { ProjectEncodeWorkerPayload, ProjectEncodeWorkerResponse, ProjectEncodeWorkerResult } from './project-format-manifest-types'
 import { projectDocumentForWorkerTransfer, projectDocumentTransferables } from './project-save-transfer'
-import { isRecoverySnapshot } from './recovery-document-snapshot'
 import { prepareTileUpload, type TileReply } from './project-tile-transfer'
 import { beginRuntimeDiagnosticOperation, measureRuntimeDiagnostic, runtimeDiagnosticsActive, type RuntimeDiagnosticOperation } from './runtime-diagnostics'
 
@@ -123,8 +122,10 @@ export const encodeProjectInWorker = (payload: ProjectEncodeWorkerPayload, encod
         }
       }
       const document = syncStage('prepare', () => projectDocumentForWorkerTransfer(payload.document))
-      if (isRecoverySnapshot(payload.document)) {
-        const upload = syncStage('tile-manifest', () => prepareTileUpload(document))
+      // Published tiles leave the UI one batch at a time. Copied buffers are the
+      // fallback for documents that still hold plain pixel storage.
+      const upload = syncStage('tile-manifest', () => prepareTileUpload(document))
+      if (upload.owners.length) {
         pendingProjectEncodes.get(id)!.upload = upload
         const worker = syncStage('worker-ready', ensureProjectEncodeWorker)
         syncStage('post-message', () => worker.postMessage({ kind: 'begin', id, owners: upload.owners, payload: { ...payload, document, diagnosticTiming: !!diagnostic } }))

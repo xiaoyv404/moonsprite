@@ -40,7 +40,6 @@ import { FreeTileInstancePanelSettings } from '@/components/panels/FreeTileInsta
 import { useTimelineThumbnailContentSync, ActiveFrameSync } from './layer-timeline-thumbnails'
 import { layoutAnimationLoopSections, timelineWithLoopSectionPreview } from './layer-timeline-layout'
 import { useSpaceDragScroll } from '@/components/useSpaceDragScroll'
-import { memo } from 'react'
 
 function LayersPanelComponent({
   session,
@@ -1179,4 +1178,8 @@ function LayersPanelComponent({
   )
 }
 
-export const LayersPanel = memo(LayersPanelComponent)
+// Dock callbacks are recreated on every parent render, so a prop-identity memo
+// never bailed; it only froze the panel when it was mounted with a stable
+// session object that mutates in place. WorkspacePanels already memoizes this
+// panel by layersPanelRenderKey(), which is the state shown here.
+export const LayersPanel = LayersPanelComponent

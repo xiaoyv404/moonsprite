@@ -4616,6 +4616,7 @@ html body .panel-actions-popup {
 .preference-tool-rail-list .pixel-asset-icon { --pixel-icon-active-source: var(--pixel-icon-normal-source, var(--pixel-icon-source)); width: 22px; height: 22px; image-rendering: pixelated; }
 
 .stage-canvas[data-painting-cursor="system"] { cursor: var(--cursor-crosshair) !important; }
+.stage-canvas[data-fill-pending="true"] { cursor: progress !important; }
 
 /* Keep pen/touch title-bar drags owned by the app instead of browser panning. */
 .panel > header, .modal > header, .modal-preview-frame > header,

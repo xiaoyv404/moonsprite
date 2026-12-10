@@ -67,16 +67,15 @@ export function useCanvasToolSession(ports: Ports) {
     return applyQuickToolTarget(current, match && !quickToolNeedsContextualCanvasHandling(match.target) ? match.target : null)
   }
 
-  const sharedCanvasSession = (current: DocumentSession): DocumentSession => {
-    const state = useWorkspace.getState()
-    const active = state.sessions.find((item) => item.document.id === state.activeId)
+  const sharedCanvasSession = (current: DocumentSession, active: DocumentSession | undefined): DocumentSession => {
     return active && active.document.id !== current.document.id ? shareCanvasToolSettings(current, sessionWithActiveQuickTool(active)) : current
   }
 
   const liveInputSession = (): DocumentSession => {
-    const current = useWorkspace.getState().sessions.find((item) => item.document.id === ports.storedSession.document.id)
+    const state = useWorkspace.getState()
+    const current = state.sessions.find((item) => item.document.id === ports.storedSession.document.id)
     if (!current) return session
-    const resolved = sessionWithActiveQuickTool(sharedCanvasSession(current))
+    const resolved = sessionWithActiveQuickTool(sharedCanvasSession(current, state.sessions.find(item => item.document.id === state.activeId)))
     const temporaryTool = tabletTemporaryTool(current.document.id) ?? ports.inputRef.current.temporaryTool
     return withDeviceTemporaryTool(resolved, temporaryTool, ports.inputRef.current.temporaryRightClickAction)
   }

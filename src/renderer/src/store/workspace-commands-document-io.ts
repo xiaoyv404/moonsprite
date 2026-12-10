@@ -1,3 +1,5 @@
+import { disposeRasterStrokeWorker } from '@/core/async-raster-stroke'
+import { pendingRasterEditsDone } from '@/core/pending-solid-fill'
 import { pendingGradientFor } from '@/core/canvas-gradient-confirmation'
 import { isWebTrial } from '@/core/product-target'
 import { resolvePendingGradientForIo } from './pending-gradient-io'
@@ -293,6 +295,8 @@ export function createWorkspaceDocumentIoCommands({ get, set, recording, service
     async saveActive(saveAs = false, options?: SaveAsOptions) {
       const documentId = activeSession(get())?.document.id
       if (!documentId) return false
+      const edits = pendingRasterEditsDone(documentId)
+      if (edits) await edits
       if (pendingGradientFor(documentId) && !await resolvePendingGradientForIo(documentId, get().requestDialog, () => get().setActive(documentId))) return false
       if (get().activeId !== documentId) return false
       return runDocumentSave(documentId, async () => {
@@ -428,7 +432,10 @@ export function createWorkspaceDocumentIoCommands({ get, set, recording, service
 
     async exportActive(options) {
       const documentId = get().activeId
-      if (!documentId || !await resolvePendingGradientForIo(documentId, get().requestDialog, () => get().setActive(documentId))) return false
+      if (!documentId) return false
+      const edits = pendingRasterEditsDone(documentId)
+      if (edits) await edits
+      if (!await resolvePendingGradientForIo(documentId, get().requestDialog, () => get().setActive(documentId))) return false
       if (get().activeId !== documentId) return false
       get().commitFloatingPaste()
       const session = activeSession(get())
@@ -557,6 +564,8 @@ export function createWorkspaceDocumentIoCommands({ get, set, recording, service
     },
 
     async closeDocument(id) {
+      const edits = pendingRasterEditsDone(id)
+      if (edits) await edits
       if (!await waitForDocumentSaves(id)) return
       if (!await resolvePendingGradientForIo(id, get().requestDialog, () => get().setActive(id))) return
       const session = get().sessions.find((item) => item.document.id === id)
@@ -582,7 +591,7 @@ export function createWorkspaceDocumentIoCommands({ get, set, recording, service
         return get().saveActive()
       })
       if (choice === 'cancel') return
-      if (!await waitForDocumentSaves(id)) return
+      if (!await waitForDocumentSaves(id) || pendingRasterEditsDone(id)) return
       const confirmedDiscard = choice === 'discard' && session.revision === confirmedRevision
       if (session.document.dirty && !confirmedDiscard) return
       const discardClosedRecovery = !preserveOpenedRecovery && (!session.document.dirty || confirmedDiscard)
@@ -600,6 +609,7 @@ export function createWorkspaceDocumentIoCommands({ get, set, recording, service
         }))
       })
       recording.cancelPending(session.document)
+      disposeRasterStrokeWorker(id)
       set((state) => {
         const sessions = state.sessions.filter((item) => item.document.id !== id)
         return { sessions, activeId: state.activeId === id ? (sessions.at(-1)?.document.id ?? null) : state.activeId }

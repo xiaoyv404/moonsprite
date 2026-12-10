@@ -45,11 +45,10 @@ interface Ports {
       height: number
     }
   ) => DocumentSession['view']
-  schedulePanPreview: (panX: number, panY: number, startPan: Point) => void
+  schedulePanPreview: (panX: number, panY: number) => void
   zoomToolDragMode: import('@/core/file-preferences').ZoomToolDragMode
   scheduleZoomPreview: (next: import('@shared/types-view').ViewState) => void
   modifierActive: (event: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>, id: import('@/core/shortcuts').ShortcutId) => boolean
-  applyRotationStyle: (_view: import('@shared/types-view').ViewState) => void
   scheduleDraw: () => void
   finishPanPreview: () => import('@shared/types-view').ViewState
   localPoint: (event: React.PointerEvent<HTMLCanvasElement>, allowOutsideCopies?: boolean) => Point | null
@@ -153,7 +152,7 @@ export function createNavigationCanvasInput(ports: Ports) {
         liveViewRef.current.mirroredVertical
       )
       const constrained = constrainCanvasView({ ...liveViewRef.current, panX: navigationDrag.startPan.x + delta.x, panY: navigationDrag.startPan.y + delta.y })
-      schedulePanPreview(constrained.panX, constrained.panY, navigationDrag.startPan)
+      schedulePanPreview(constrained.panX, constrained.panY)
       event.currentTarget.style.cursor = canvasCursors.grabbing
       return true
     }
@@ -205,7 +204,6 @@ export function createNavigationCanvasInput(ports: Ports) {
       liveViewRef,
       rotationIndicatorPosition,
       constrainCanvasView,
-      applyRotationStyle,
       updateRotationIndicator,
       scheduleDraw
     } = ports
@@ -228,7 +226,6 @@ export function createNavigationCanvasInput(ports: Ports) {
         rotationIndicatorPosition
       )
       liveViewRef.current = constrainCanvasView({ ...liveViewRef.current, panX: rotatedView.panX, panY: rotatedView.panY, rotation: normalizedRotation })
-      applyRotationStyle(liveViewRef.current)
       updateRotationIndicator(normalizedRotation, true)
       scheduleDraw()
       state.setView({ panX: liveViewRef.current.panX, panY: liveViewRef.current.panY, rotation: normalizedRotation })

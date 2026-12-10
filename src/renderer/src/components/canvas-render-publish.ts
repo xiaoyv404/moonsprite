@@ -1,3 +1,4 @@
+import { hasPendingRasterStroke } from '@/core/pending-solid-fill'
 import { layerMovePreviewActive, type CanvasDragState as DragState } from '@/core/canvas-input'
 import { notifyCanvasPreview, type CanvasPreviewSnapshot } from '@/core/canvas-preview-lifecycle'
 import { parseAnimationCelKey } from '@/core/animation'
@@ -53,8 +54,9 @@ export function publishCanvasFramePreview({
             optimizedRotation: currentSession.selectionRotationAlgorithm === 'rotsprite'
           }
         : undefined
+  const pendingRasterStroke = hasPendingRasterStroke(currentSession.document.id)
   const publishesContentPreview = Boolean(
-    currentSession.pendingPaste || movingLayerIds?.length || selectionPreview || (activeDrag && !nonContentPreviewDragKinds.has(activeDrag.kind))
+    pendingRasterStroke || currentSession.pendingPaste || movingLayerIds?.length || selectionPreview || (activeDrag && !nonContentPreviewDragKinds.has(activeDrag.kind))
   )
   const previewFrameId = currentSession.document.animation?.activeFrameId ?? 'static'
   const previewInvalidation = compositeCacheRef.current.consumePreviewInvalidation(previewFrameId)
@@ -67,7 +69,7 @@ export function publishCanvasFramePreview({
       invalidation: previewInvalidation ?? undefined,
       movingLayerIds: movingLayerIds ? [...movingLayerIds] : undefined,
       selectionPreview,
-      liveRasterEdit: activeDrag?.kind === 'draw' || activeDrag?.kind === 'airbrush' || activeDrag?.kind === 'smooth' || activeDrag?.kind === 'liquify'
+      liveRasterEdit: pendingRasterStroke || activeDrag?.kind === 'draw' || activeDrag?.kind === 'airbrush' || activeDrag?.kind === 'smooth' || activeDrag?.kind === 'liquify'
     }
     publishedCanvasPreviewRef.current = snapshot
     notifyCanvasPreview(session.document.id, snapshot)

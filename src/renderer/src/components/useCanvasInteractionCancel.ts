@@ -1,3 +1,8 @@
+import { canvasInputWorkspace } from './canvas-replay-context'
+import { canvasGeneralRasterWorkerFor } from './canvas-general-raster-worker'
+import { canvasRasterWorkerFor } from './canvas-raster-worker'
+import { backgroundGradientFor } from './canvas-gradient-background'
+import { cancelPendingSolidFills } from '@/core/pending-solid-fill'
 import { registerCanvasKeyboard } from './canvas-keyboard-router'
 import { useEffect } from 'react'
 import { clearCanvasToolGestures } from '@/core/canvas-tool-gesture-lock'
@@ -42,6 +47,12 @@ interface Ports {
 
 export function useCanvasInteractionCancel(ports: Ports) {
   const cancelActiveCanvasInteraction = (): void => {
+    const owner = ports.inputRef.current
+    const workerStroke = canvasRasterWorkerFor(owner.drag) ?? (owner.drag && canvasGeneralRasterWorkerFor(owner.drag))
+    workerStroke?.cancel()
+    if (owner.drag) backgroundGradientFor(owner.drag)?.finish(false)
+    if (owner.drag?.fillController) owner.drag.fillController.abort()
+    else cancelPendingSolidFills(ports.session.document.id, owner)
     ports.magicGestureRef.current?.cancel()
     if (canvasColorSamplingActiveFor(ports.canvasRef.current)) endCanvasColorSampling()
     clearCanvasToolGestures()
@@ -63,11 +74,14 @@ export function useCanvasInteractionCancel(ports: Ports) {
       return
     }
     if (ports.adjustmentPreviewEditRef.current) prepareAdjustmentPreviewEdit(ports.session.document.id)
-    const state = useWorkspace.getState()
+    const state = canvasInputWorkspace(ports.session.document.id)
     let documentChanged = false
-    if (drag.kind === 'fill' && drag.fillHistoryCommitted) {
-      state.undo()
-      documentChanged = true
+    if (drag.kind === 'fill' && drag.fillHistoryEntry) {
+      const live = state.sessions.find(item => item.document.id === state.activeId)
+      if (live?.document === ports.session.document && live.history.latestUndoEntry === drag.fillHistoryEntry && live.document.animation?.activeFrameId === drag.edit?.frameId) {
+        state.undo()
+        documentChanged = true
+      }
     } else if (drag.kind === 'smooth' && drag.edit) {
       state.cancelSmoothBrushStroke(drag.edit)
       documentChanged = true
@@ -111,7 +125,7 @@ export function useCanvasInteractionCancel(ports: Ports) {
       const before = drag.freeTileSourceBefore
       documentChanged = state.previewFreeTileSource(before.sourceId, before.width, before.height, before.pixels, before.offsetX, before.offsetY)
       if (drag.freeTilePlacementEdit) state.cancelFreeTilePlacement(drag.freeTilePlacementEdit)
-    } else documentChanged = revertCancelledCanvasDragPixelChanges(ports.session.document, drag)
+    } else if (!workerStroke) documentChanged = revertCancelledCanvasDragPixelChanges(ports.session.document, drag)
     if (drag.kind === 'move-layer') {
       state.cancelLayerMovePreview(ports.session.document.id, drag)
       documentChanged = true
@@ -143,8 +157,16 @@ export function useCanvasInteractionCancel(ports: Ports) {
       if (cancelPendingGradientOnEscape(event, ports.session.document.id)) return
       if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || document.querySelector('.modal-backdrop')) return
       if (ports.inputRef.current.drag) cancelActiveCanvasInteraction()
+      else cancelPendingSolidFills(ports.session.document.id, ports.inputRef.current)
     }
-    return registerCanvasKeyboard({ isActive: () => useWorkspace.getState().activeId === ports.session.document.id, keyDown: prepareGradientConfirmation })
+    const owner = ports.inputRef.current
+    const unregister = registerCanvasKeyboard({ isActive: () => useWorkspace.getState().activeId === ports.session.document.id, keyDown: prepareGradientConfirmation })
+    return () => {
+      unregister()
+      if (owner.drag) (canvasRasterWorkerFor(owner.drag) ?? canvasGeneralRasterWorkerFor(owner.drag))?.cancel()
+      if (owner.drag) backgroundGradientFor(owner.drag)?.finish(false)
+      cancelPendingSolidFills(ports.session.document.id, owner)
+    }
     // The capture phase updates floating preview ownership before App handles Escape.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ports.session.document.id])

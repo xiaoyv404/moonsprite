@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { enqueueSolidFill } from '@/core/pending-solid-fill'
 import { pendingGradientFor, setPendingGradient, type PendingGradient } from '@/core/canvas-gradient-confirmation'
 import { resolvePendingGradientForIo } from './pending-gradient-io'
 import { createApplicationCloseCoordinator, type ApplicationClosePorts } from './workspace-close-coordinator'
@@ -40,6 +41,25 @@ it.each(['saveActive', 'exportActive', 'closeDocument'] as const)('%s waits for 
     expect(pendingGradientFor('io')).not.toBeNull()
     expect(useWorkspace.getState().sessions).toContain(session)
   } finally { useWorkspace.setState({ requestDialog: original }) }
+})
+it.each(['saveActive', 'exportActive', 'closeDocument'] as const)('%s waits for an already queued fill before preparing file IO', async operation => {
+  const session = sessionFromDocument(createDocument('io', 2, 2, 'rgba'))
+  session.document.id = 'io'
+  const original = useWorkspace.getState().requestDialog
+  const requestDialog = vi.fn(async () => 'cancel')
+  useWorkspace.setState({ sessions: [session], activeId: 'io', requestDialog })
+  preview()
+  let finish!: () => void
+  enqueueSolidFill('io', {}, () => new Promise<void>(resolve => { finish = resolve }))
+  try {
+    const state = useWorkspace.getState()
+    const operationDone = operation === 'closeDocument' ? state.closeDocument('io') : state[operation]()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(requestDialog).not.toHaveBeenCalled()
+    finish()
+    await operationDone
+    expect(requestDialog).toHaveBeenCalledOnce()
+  } finally { finish(); useWorkspace.setState({ requestDialog: original }) }
 })
 it('whole-app close asks about pending gradients in clean documents before dirty checks', async () => {
   const session = sessionFromDocument(createDocument('clean', 2, 2, 'rgba')); session.document.dirty = false

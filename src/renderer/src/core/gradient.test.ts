@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { commitPixelEdit, revertPixelEdit } from './history'
-import { createDocument, createSparseLayer, getActiveLayer, readLayerColorAt, writeLayerColor } from './document'
+import { cacheRasterContentBounds, cachedRasterContentBounds, createDocument, createLayerMask, createSparseLayer, getActiveLayer, readLayerColorAt, writeLayerColor } from './document'
 import { applyGradient, constrainGradientEndpoint, createGradientColorSampler, gradientAmountAt, gradientColorAt, gradientColorForAmount, gradientRegionSelection, GRADIENT_DITHER_PRESETS, interpolateRgbaColor, resolveRadialGradientGeometry } from './gradient'
 import { ditherStageCount } from './gradient-color'
 import { packColor } from './raster'
@@ -14,6 +14,81 @@ const expectPackedPixels = (actual: Uint32Array, expected: Uint32Array): void =>
 }
 
 describe('gradient tool core', () => {
+  it.each([
+    [{ x: 127.5, y: 0.25 }, { x: -3.25, y: 116.75 }],
+    [{ x: 0, y: 0 }, { x: 128, y: 0 }],
+    [{ x: 63, y: 96 }, { x: 63, y: 0 }],
+    [{ x: 63, y: 31 }, { x: 63, y: 31 }]
+  ])('matches the pixel sampler for clipped masks from %j to %j', (start, end) => {
+    const document = createDocument('masked ramp', 129, 123, 'rgba'), layer = getActiveLayer(document)
+    const words = new Uint32Array(layer.pixels.buffer)
+    words.fill(0x00112233) // Undo must restore hidden RGB as well as alpha.
+    words[0] = packColor(green)
+    cacheRasterContentBounds(layer, document.palette, { x: 0, y: 0, width: 1, height: 1 })
+    const before = words.slice(), expected = words.slice()
+    const selection = { x: 2, y: 4, width: 116, height: 113, mask: new Uint8Array(116 * 113).fill(1) }
+    const region = { x: 5, y: 2, width: 112, height: 111, mask: new Uint8Array(112 * 111).fill(1) }
+    const from = { r: 1, g: 254, b: 47, a: 255 }, to = { r: 249, g: 2, b: 172, a: 255 }
+    const sample = createGradientColorSampler(from, to, start, end)
+    let count = 0
+    for (let y = 4; y < 113; y++) for (let x = 5; x < 117; x++) {
+      if ((x + y) % 5 === 0) selection.mask[(y - 4) * 116 + x - 2] = 0
+      else if ((x + y) % 7 === 0) region.mask[(y - 2) * 112 + x - 5] = 0
+      else { expected[y * 129 + x] = packColor(sample(x, y)); count++ }
+    }
+    const edit = applyGradient(document, layer, start, end, from, to, selection, 'none', region)!
+    expect(edit.denseRegion?.count).toBe(count)
+    expect(cachedRasterContentBounds(layer)).toEqual({ x: 0, y: 0, width: 117, height: 113 })
+    expectPackedPixels(words, expected)
+    const entry = commitPixelEdit(document, edit, 'gradient')!
+    entry.undo()
+    expectPackedPixels(words, before)
+    entry.redo()
+    expectPackedPixels(words, expected)
+  })
+
+  it('keeps a sparse masked intersection in compact point history and expands only to its pixels', () => {
+    const document = createDocument('sparse gradient mask', 512, 512, 'rgba')
+    const layer = createSparseLayer('target', 'rgba')
+    document.layers.push(layer)
+    const selection = { x: 0, y: 0, width: 512, height: 512, mask: new Uint8Array(512 * 512).fill(1) }
+    const region = { ...selection, mask: new Uint8Array(selection.mask.length) }
+    selection.mask[0] = 0
+    for (const index of [0, 330 * 512 + 200, 332 * 512 + 206]) region.mask[index] = 1
+    const edit = applyGradient(document, layer, { x: 0, y: 0 }, { x: 4, y: 0 }, red, blue, selection, 'none', region)!
+    expect(edit.points?.count).toBe(2)
+    expect(edit.before.size).toBe(0)
+    expect(edit.dirtyRect).toEqual({ x: 200, y: 330, width: 7, height: 3 })
+    expect([layer.width, layer.height]).toEqual([7, 3])
+    const painted = new Uint32Array(layer.pixels.buffer).slice()
+    const entry = commitPixelEdit(document, edit, 'sparse gradient')!
+    entry.undo()
+    expect(layer.pixels.every(v => v === 0)).toBe(true)
+    entry.redo()
+    expectPackedPixels(new Uint32Array(layer.pixels.buffer), painted)
+  })
+
+  it.each(['rgb565', 'grayscale', 'indexed', 'mask', 'alpha', 'rotated'] as const)('preserves scalar pixel semantics on a dense %s target', mode => {
+    const document = createDocument('dense guards', 65, 65, mode === 'indexed' || mode === 'grayscale' ? mode : 'rgba')
+    if (mode === 'rgb565') document.pixelFormat = 'rgb565'
+    if (mode === 'mask') {
+      const owner = document.layers[0].id, animation = document.animation!
+      animation.layerMasks = [{ layerId: owner, frameId: animation.activeFrameId, mask: createLayerMask(owner, 65, 65) }]
+    }
+    const reference = structuredClone(document)
+    const layer = document.animation?.layerMasks?.[0]?.mask ?? document.layers[0]
+    const refLayer = reference.animation?.layerMasks?.[0]?.mask ?? reference.layers[0]
+    const from = { ...red, a: mode === 'alpha' ? 64 : 255 }, to = { r: 41, g: 121, b: 255, a: 255 }
+    const start = { x: 1.5, y: 2 }, end = { x: 64, y: 51.75 }
+    const type = mode === 'rotated' ? 'radial' : 'linear'
+    const dither = mode === 'mask' ? 'diagonal' : 'none'
+    const opts = { angle: 37 }
+    const sample = createGradientColorSampler(from, to, start, end, dither, type, opts)
+    for (let y = 0; y < 65; y++) for (let x = 0; x < 65; x++) writeLayerColor(reference, refLayer, y * 65 + x, sample(x, y))
+    applyGradient(document, layer, start, end, from, to, null, dither, undefined, type, opts)
+    expect(layer.pixels.findIndex((value, i) => value !== refLayer.pixels[i])).toBe(-1)
+  })
+
   it.each(['bayer-2', 'bayer-8', 'diagonal'] as const)('preserves shifted, multicolor dense layers and selection holes through %s undo/redo', (dither) => {
     const document = createDocument('dense dither history', 536, 536, 'rgba')
     const layer = getActiveLayer(document)

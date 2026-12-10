@@ -7,13 +7,21 @@ import { decodeProject, encodeProject, encodeProjectAsync, encodeProjectSaveAsyn
 import type { ProjectEncodeWorkerPayload, ProjectEncodeWorkerResponse } from './project-format-manifest-types'
 import { projectDocumentForWorkerTransfer, projectDocumentTransferables } from './project-save-transfer'
 import { captureRecoveryDocument } from './recovery-document-snapshot'
-import { publishedRaster } from './raster-storage/surface'
+import { initializeBlankTiledSurface, publishedRaster } from './raster-storage/surface'
 import { tileBatchBytes, type TileRequest } from './project-tile-transfer'
 import { withPackedRasterPointEdit } from './raster-packed-edit'
 import { readSurfacePackedRegion } from './runtime-raster'
 import { assignRasterStorage, installRuntimeRaster, readSurfacePackedLocal, surfacePixelsMaterialized } from './runtime-raster'
 import { encodePng } from './png-encode'
 import { configureRuntimeDiagnostics, setRuntimeDiagnosticCollection, type RuntimeDiagnosticEvent } from './runtime-diagnostics'
+
+
+/** Paint-store fixture: one tiled owner shared by the layer and its cels. */
+const withTiledStorage = (doc: ReturnType<typeof createDocument>): void => {
+  const layer = doc.layers[0]
+  initializeBlankTiledSurface(layer)
+  for (const cel of doc.animation?.cels ?? []) if (cel.surface) assignRasterStorage(cel.surface, layer)
+}
 
 type Request = { id: number; payload: ProjectEncodeWorkerPayload }
 let workerHandler: (event: MessageEvent<Request | TileRequest>) => void
@@ -97,11 +105,11 @@ const sparseDocument = (format: 'rgba' | 'indexed') => {
 
 describe('project save worker transport', () => {
   it.each(['rgba', 'indexed'] as const)('uploads only the modified %s tile on the second recovery and independently decodes both archives', async format => {
-    vi.stubEnv('VITE_MOONSPRITE_TILED_RASTER', '1')
-    try {
+    {
       // 65 populated tiles force multiple ACKs even on a fast machine. The
       // last tile has a partial row, so its upload must not contain padding.
       const width = 4097, height = 64, doc = createDocument('incremental recovery', width, height, format), layer = doc.layers[0]
+      withTiledStorage(doc)
       const expected = new Uint32Array(width * height), ink = format === 'rgba' ? 0xff3355aa : 1
       withPackedRasterPointEdit(layer, edit => {
         for (let x = 0; x < width; x += 64) edit.write(x, expected[x] = ink)
@@ -132,7 +140,8 @@ describe('project save worker transport', () => {
           expect(Buffer.from(readSurfacePackedRegion(surface, 0, 0, width, height).buffer).equals(Buffer.from(words.buffer))).toBe(true)
         }
       }
-    } finally { trace = undefined; vi.unstubAllEnvs() }
+    }
+    trace = undefined
   })
   it('reports actual transfer bytes and separate worker timings when diagnostics are enabled', async () => {
     const events: RuntimeDiagnosticEvent[] = []
@@ -173,9 +182,9 @@ describe('project save worker transport', () => {
   })
 
   it('encodes captured mixed storage without demoting live tiles or reading newer mask bytes', async () => {
-    vi.stubEnv('VITE_MOONSPRITE_TILED_RASTER', '1')
-    try {
+    {
       const doc = createDocument('mixed recovery', 65, 65, 'rgba'), layer = doc.layers[0], t = doc.animation!
+      withTiledStorage(doc)
       const mask = createLayerMask(layer.id, 65, 65)
       mask.pixels.set([31, 31, 31, 255], (65 * 65 - 1) * 4)
       t.layerMasks = [{ layerId: layer.id, frameId: t.activeFrameId, mask }]
@@ -187,7 +196,7 @@ describe('project save worker transport', () => {
       expect(instance.received?.payload.layerStorageOrigins).toContainEqual([layer.id, { x: -3, y: 4 }])
       expect(readSurfacePackedLocal(loaded.animation!.layerMasks![0].mask, 64, 64)).toBe(0xff1f1f1f)
       expect(publishedRaster(layer)).toBe(version)
-    } finally { vi.unstubAllEnvs() }
+    }
   })
 
   it.each(['null response', 'messageerror'])('rejects pending saves on %s and replaces the worker', async failure => {

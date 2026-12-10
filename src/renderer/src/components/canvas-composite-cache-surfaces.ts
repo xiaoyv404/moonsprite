@@ -30,6 +30,8 @@ export interface CompositeSurface {
   bitmapGeneration?: number
   revision: number
   pendingDirtyRects?: SelectionRect[]
+  /** A cold viewport has not yet initialized every pixel of this backing. */
+  partiallyInitialized?: boolean
   transient?: boolean
 }
 

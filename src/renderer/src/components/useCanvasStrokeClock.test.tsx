@@ -23,7 +23,7 @@ describe('stationary airbrush work', () => {
     const ports = {
       session, inputRef, scheduleDraw, invalidateCompositeRect,
       paintSelectionForDrag: selection, symmetryCenter: { x: 32, y: 32 },
-      liveInputSession: () => session, requestDrawRef: { current: vi.fn() },
+      liveInputSession: () => session,
       compositeCacheRef: { current: { invalidateAll: vi.fn() } }
     } as unknown as Parameters<typeof useCanvasStrokeClock>[0]
     const { result } = renderHook(() => useCanvasStrokeClock(ports))

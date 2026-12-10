@@ -53,6 +53,8 @@ import { imageData, gpuBlendModeFor } from './canvas-composite-cache-pixel-utils
 import { createCompositeSurfaceBudget, rememberCompositeSurface, resetCompositeSurfaceBudget } from './canvas-composite-cache-utils'
 import { CanvasCompositeBlitter } from './canvas-composite-cache-blitter'
 import { CanvasAlignedViewCache } from './canvas-aligned-view-cache'
+import { CanvasMinifiedViewCache } from './canvas-minified-view-cache'
+import { normalizeCanvasDeviceScale } from '@/core/canvas-render-plan'
 import { compositeRegionWindow } from './canvas-composite-region-window'
 import { plainRegionPlacement, shiftPlacementRegion } from './canvas-region-placement'
 import { CanvasMovePreviewRenderer } from './canvas-composite-cache-move'
@@ -63,6 +65,7 @@ export { shouldCacheFullCompositeSurface, type SelectionTransformCompositePrevie
 export class CanvasCompositeCache {
   private readonly blitter = new CanvasCompositeBlitter()
   private readonly alignedViewCache = new CanvasAlignedViewCache()
+  private readonly minifiedView = new CanvasMinifiedViewCache()
   private readonly propertyPreview = new CanvasLayerPropertyPreview()
   private readonly moveRenderer: CanvasMovePreviewRenderer
   private readonly selectionRenderer: CanvasSelectionPreviewRenderer
@@ -139,6 +142,7 @@ export class CanvasCompositeCache {
   invalidateSurface(): void {
     this.propertyPreview.clear()
     this.alignedViewCache.clear()
+    this.minifiedView.clear()
     this.blitter.dispose()
     for (const surface of [...this.surfaces.values(), ...this.regions.values()]) this.invalidateSurfaceBitmap(surface)
     this.surfaces.clear()
@@ -703,6 +707,19 @@ export class CanvasCompositeCache {
     return surface
   }
 
+  /** Present a zoomed-out region from a device-resolution copy instead of
+   * resampling the whole document surface on every frame. */
+  private presentMinifiedView(context: RasterContext2D, region: CompositeRegionSurface, visible: SelectionRect, view: ViewState,
+    originX: number, originY: number, frameId: string, changes: readonly SelectionRect[] | null): boolean {
+    if (view.zoom >= 1) return false
+    const scale = normalizeCanvasDeviceScale(this.blitter.currentDevicePixelRatio)
+    return this.minifiedView.draw(context, region.canvas, {
+      key: `${this.namespace}:${frameId}:${region.x}:${region.y}`, zoom: view.zoom, scaleX: scale.x, scaleY: scale.y,
+      originX, originY, sourceX: visible.x - region.x, sourceY: visible.y - region.y,
+      sourceWidth: visible.width, sourceHeight: visible.height
+    }, changes)
+  }
+
   private drawRegion(
     context: RasterContext2D,
     document: SpriteDocument,
@@ -735,6 +752,8 @@ export class CanvasCompositeCache {
     const liveKey = `${document.id}:${frameId}`
     const livePreviewAlreadyPainted = !isolatedLayerMask && this.livePreviewPending.has(liveKey) && this.livePreviewCommitRevisions.get(liveKey) === contentRevision
     const sameGeometry = region && region.x === x && region.y === y && region.width === width && region.height === height
+    // null forces a full presentation refresh; a list refreshes those rectangles only.
+    let refresh: SelectionRect[] | null = null
     const placement = !isolatedLayerMask && !view.relativeLuminance && !animationPlayback && (view.tileRepeatMode ?? 'off') === 'off' ? plainRegionPlacement(document) : undefined
     const movingPlainRegion = placement && movingLayerIds?.length === 1 && movingLayerIds[0] === placement.id
     const canShift = movingPlainRegion && sameGeometry && region?.revision === contentRevision && !sourceDirtyRect && this.placementDirtyHints.has(frameId)
@@ -782,6 +801,7 @@ export class CanvasCompositeCache {
       const activeRects = (canShift && dirtyRects.some(r => r.width * r.height >= width * height / 2)
         ? shiftPlacementRegion(region, placement) : null) ?? dirtyRects
       if (activeRects.length > 0) this.invalidateSurfaceBitmap(region)
+      refresh = !activeRects.length ? [] : (canShift || movingPlainRegion ? null : activeRects)
       recordCanvasStage('canvas.cache-invalidation', invalidationStartedAt, {
         dirtyRects: activeRects.length,
         dirtyPixels: activeRects.reduce((sum, rect) => sum + rect.width * rect.height, 0)
@@ -814,7 +834,7 @@ export class CanvasCompositeCache {
       const axisAlignedView = Math.abs(view.rotation) < 0.000001 && !view.mirrored && !view.mirroredVertical
       if (axisAlignedView && this.blitter.requiresAlignedPixelBlit(view.zoom) && !imageSmoothingEnabled) {
         this.blitter.drawAlignedPixelRegion(context, region.bitmap ?? region.canvas, originX, originY, view.zoom, visible.x - x, visible.y - y, visible.x, visible.y, visible.width, visible.height)
-      } else {
+      } else if (!(axisAlignedView && !imageSmoothingEnabled && this.presentMinifiedView(context, region, visible, view, originX, originY, frameId, refresh))) {
         context.drawImage(region.bitmap ?? region.canvas, visible.x - x, visible.y - y, visible.width, visible.height,
           originX + visible.x * view.zoom, originY + visible.y * view.zoom, visible.width * view.zoom, visible.height * view.zoom)
       }

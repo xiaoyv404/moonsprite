@@ -689,14 +689,16 @@ export class CanvasCompositeCache {
     // Building an ImageBitmap copies the whole surface to the GPU. During a
     // live brush stroke that copy competes with the small dirty-rect upload on
     // every pointer frame, so defer it until the committed frame is stable.
-    if (!livePreviewAlreadyPainted && !surface.partiallyInitialized) this.scheduleSurfaceBitmap(surface)
+    const axisAlignedView = Math.abs(view.rotation) < 0.000001 && !view.mirrored && !view.mirroredVertical
+    // Only minification needs a cache: a magnified frame already samples just
+    // the visible few source pixels, and its aligned blit is that same work.
+    const cacheable = axisAlignedView && !imageSmoothingEnabled && view.zoom < 1
+    // A cached view reads the surface itself, so copying the whole surface into
+    // an ImageBitmap first would be a full-document copy nobody reads.
+    if (!livePreviewAlreadyPainted && !surface.partiallyInitialized && !cacheable) this.scheduleSurfaceBitmap(surface)
     const visibleWidth = Math.max(0, toX - fromX)
     const visibleHeight = Math.max(0, toY - fromY)
     if (render && visibleWidth > 0 && visibleHeight > 0) {
-      const axisAlignedView = Math.abs(view.rotation) < 0.000001 && !view.mirrored && !view.mirroredVertical
-      // Only minification needs a cache: a magnified frame already samples just
-      // the visible few source pixels, and its aligned blit is that same work.
-      const cacheable = axisAlignedView && !imageSmoothingEnabled && view.zoom < 1
       if (!(cacheable && this.surfaceViewCache.draw(context, surface.bitmap ?? surface.canvas, this.blitter, view.zoom, originX, originY,
         { x: fromX, y: fromY, width: visibleWidth, height: visibleHeight, documentX: fromX, documentY: fromY }, []))) {
         if (axisAlignedView && this.blitter.requiresAlignedPixelBlit(view.zoom) && !imageSmoothingEnabled) {
@@ -820,10 +822,12 @@ export class CanvasCompositeCache {
     }
     if (!region) return null
     region.placement = placement
-    if (!livePreviewAlreadyPainted && !movingPlainRegion) this.scheduleSurfaceBitmap(region)
+    const axisAlignedView = Math.abs(view.rotation) < 0.000001 && !view.mirrored && !view.mirroredVertical
+    const cacheable = axisAlignedView && !imageSmoothingEnabled && view.zoom < 1
+    // A cached view reads the region itself, so copying the whole region into an
+    // ImageBitmap first would be a full-document copy nobody reads.
+    if (!livePreviewAlreadyPainted && !movingPlainRegion && !cacheable) this.scheduleSurfaceBitmap(region)
     if (render) {
-      const axisAlignedView = Math.abs(view.rotation) < 0.000001 && !view.mirrored && !view.mirroredVertical
-      const cacheable = axisAlignedView && !imageSmoothingEnabled && view.zoom < 1
       if (!(cacheable && this.regionViewCache.draw(context, region.canvas, this.blitter, view.zoom, originX, originY,
         { x: visible.x - x, y: visible.y - y, width: visible.width, height: visible.height, documentX: visible.x, documentY: visible.y }, refresh))) {
         if (axisAlignedView && this.blitter.requiresAlignedPixelBlit(view.zoom) && !imageSmoothingEnabled) {

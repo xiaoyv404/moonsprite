@@ -667,7 +667,19 @@ describe('CanvasCompositeCache', () => {
     // zoomed-out presentation then reuses a 256x256 device copy of it.
     const committed = MockOffscreenCanvas.instances.find(surface => surface.width === 512 && surface.height === 512)!
     expect(committed.pixels).toEqual(compositeRegion(document, 0, 0, 512, 512))
-    cache.dispose()
+  }, 15_000)
+  it('leaves a zoomed-out surface out of an ImageBitmap the cached view never reads', () => {
+    const bitmap = vi.fn(async () => ({ close: vi.fn() }))
+    vi.stubGlobal('createImageBitmap', bitmap)
+    try {
+      const document = createDocument('cached minified bitmap', 512, 512, 'rgba')
+      const cache = new CanvasCompositeCache(), context = makeContext()
+      draw(cache, document, context, { view: view({ zoom: 0.25 }) })
+      expect(bitmap).not.toHaveBeenCalled()
+      draw(cache, document, context, { view: view({ zoom: 4.5 }), fromX: 10, fromY: 10, toX: 40, toY: 40 })
+      expect(bitmap).toHaveBeenCalled()
+      cache.dispose()
+    } finally { vi.unstubAllGlobals() }
   }, 15_000)
   it.each([128 * 1024 * 1024, 1])('uses the property backdrop for a large viewport, then refreshes real edits (budget=%s)', budget => {
     const document = createDocument('large property viewport', 128, 128, 'rgba')

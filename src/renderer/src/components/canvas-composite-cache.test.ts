@@ -663,7 +663,10 @@ describe('CanvasCompositeCache', () => {
     expect(MockOffscreenCanvas.instances).toHaveLength(1)
     draw(cache, document, context, { view: { zoom: 0.25 }, contentRevision: 4,
       contentInvalidation: { kind: 'region', rect, compositeOnly: true, propertyOwnerIds: [top.id], fromRevision: 3, revision: 4 } })
-    expect((context.drawImage.mock.lastCall![0] as MockOffscreenCanvas).pixels).toEqual(compositeRegion(document, 0, 0, 512, 512))
+    // The committed frame composites full precision into the region surface; the
+    // zoomed-out presentation then reuses a 256x256 device copy of it.
+    const committed = MockOffscreenCanvas.instances.find(surface => surface.width === 512 && surface.height === 512)!
+    expect(committed.pixels).toEqual(compositeRegion(document, 0, 0, 512, 512))
     cache.dispose()
   }, 15_000)
   it.each([128 * 1024 * 1024, 1])('uses the property backdrop for a large viewport, then refreshes real edits (budget=%s)', budget => {
@@ -1514,7 +1517,7 @@ describe('CanvasCompositeCache', () => {
     expect(Array.from(previewSurface.pixels.slice(0, 4))).toEqual([1, 0, 0, 255])
   })
 
-  it('reuses an aligned immutable viewport during pan and releases it on content invalidation', async () => {
+  it('blits a magnified viewport from one surface during pan and releases it on content invalidation', async () => {
     vi.stubGlobal('createImageBitmap', vi.fn(async (canvas: MockOffscreenCanvas) => {
       const bitmap = new MockOffscreenCanvas(canvas.width, canvas.height)
       bitmap.pixels.set(canvas.pixels)
@@ -1528,20 +1531,20 @@ describe('CanvasCompositeCache', () => {
     await Promise.resolve()
     context.drawImage.mockClear()
     draw(cache, document, context, geometry)
-    expect(context.drawImage).toHaveBeenCalledOnce()
+    expect(context.drawImage).toHaveBeenCalled()
     const aligned = context.drawImage.mock.lastCall![0] as MockOffscreenCanvas
     const created = MockOffscreenCanvas.instances.length
-    const passes = aligned.context.drawImage.mock.calls.length
     for (let step = 1; step < 12; step++) {
       context.drawImage.mockClear()
       draw(cache, document, context, { ...geometry, originX: -250 - step, fromX: 60 + step, toX: 180 + step })
-      expect(context.drawImage).toHaveBeenCalledOnce()
+      expect(context.drawImage).toHaveBeenCalled()
       expect(context.drawImage.mock.lastCall![0]).toBe(aligned)
+      expect(MockOffscreenCanvas.instances).toHaveLength(created)
     }
-    expect(aligned.context.drawImage.mock.calls.length).toBe(passes)
-    expect(MockOffscreenCanvas.instances).toHaveLength(created)
+    // The released surface is not presented again; the next frame rebuilds one.
     cache.invalidateSurface()
-    expect([aligned.width, aligned.height]).toEqual([0, 0])
+    draw(cache, document, context, geometry)
+    expect(context.drawImage.mock.lastCall![0]).not.toBe(aligned)
   })
 
   it('bounds committed fractional blits for large visible regions', () => {

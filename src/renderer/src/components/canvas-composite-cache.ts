@@ -52,9 +52,7 @@ import {
 import { imageData, gpuBlendModeFor } from './canvas-composite-cache-pixel-utils'
 import { createCompositeSurfaceBudget, rememberCompositeSurface, resetCompositeSurfaceBudget } from './canvas-composite-cache-utils'
 import { CanvasCompositeBlitter } from './canvas-composite-cache-blitter'
-import { CanvasAlignedViewCache } from './canvas-aligned-view-cache'
-import { CanvasMinifiedViewCache } from './canvas-minified-view-cache'
-import { normalizeCanvasDeviceScale } from '@/core/canvas-render-plan'
+import { CanvasViewCache } from './canvas-view-cache'
 import { compositeRegionWindow } from './canvas-composite-region-window'
 import { plainRegionPlacement, shiftPlacementRegion } from './canvas-region-placement'
 import { CanvasMovePreviewRenderer } from './canvas-composite-cache-move'
@@ -64,8 +62,10 @@ export { shouldCacheFullCompositeSurface, type SelectionTransformCompositePrevie
 /** Coordinates invalidation, surface lifetime and drawing; previews own their resources. */
 export class CanvasCompositeCache {
   private readonly blitter = new CanvasCompositeBlitter()
-  private readonly alignedViewCache = new CanvasAlignedViewCache()
-  private readonly minifiedView = new CanvasMinifiedViewCache()
+  // One implementation, one budget per source: region surfaces and full
+  // surfaces never evict each other.
+  private readonly regionViewCache = new CanvasViewCache()
+  private readonly surfaceViewCache = new CanvasViewCache()
   private readonly propertyPreview = new CanvasLayerPropertyPreview()
   private readonly moveRenderer: CanvasMovePreviewRenderer
   private readonly selectionRenderer: CanvasSelectionPreviewRenderer
@@ -141,8 +141,8 @@ export class CanvasCompositeCache {
 
   invalidateSurface(): void {
     this.propertyPreview.clear()
-    this.alignedViewCache.clear()
-    this.minifiedView.clear()
+    this.regionViewCache.clear()
+    this.surfaceViewCache.clear()
     this.blitter.dispose()
     for (const surface of [...this.surfaces.values(), ...this.regions.values()]) this.invalidateSurfaceBitmap(surface)
     this.surfaces.clear()
@@ -480,7 +480,6 @@ export class CanvasCompositeCache {
   }
 
   private invalidateSurfaceBitmap(surface: CompositeSurface): void {
-    this.alignedViewCache.clear()
     surface.bitmap?.close()
     surface.bitmap = undefined
     surface.bitmapGeneration = (surface.bitmapGeneration ?? 0) + 1
@@ -695,31 +694,23 @@ export class CanvasCompositeCache {
     const visibleHeight = Math.max(0, toY - fromY)
     if (render && visibleWidth > 0 && visibleHeight > 0) {
       const axisAlignedView = Math.abs(view.rotation) < 0.000001 && !view.mirrored && !view.mirroredVertical
-      if (axisAlignedView && this.blitter.requiresAlignedPixelBlit(view.zoom) && !imageSmoothingEnabled) {
-        if (!this.alignedViewCache.draw(context, surface.bitmap, this.blitter, originX, originY, view.zoom, fromX, fromY, visibleWidth, visibleHeight)) {
+      // Only minification needs a cache: a magnified frame already samples just
+      // the visible few source pixels, and its aligned blit is that same work.
+      const cacheable = axisAlignedView && !imageSmoothingEnabled && view.zoom < 1
+      if (!(cacheable && this.surfaceViewCache.draw(context, surface.bitmap ?? surface.canvas, this.blitter, view.zoom, originX, originY,
+        { x: fromX, y: fromY, width: visibleWidth, height: visibleHeight, documentX: fromX, documentY: fromY }, []))) {
+        if (axisAlignedView && this.blitter.requiresAlignedPixelBlit(view.zoom) && !imageSmoothingEnabled) {
           this.blitter.drawAlignedPixelRegion(context, surface.bitmap ?? surface.canvas, originX, originY, view.zoom, fromX, fromY, fromX, fromY, visibleWidth, visibleHeight)
+        } else {
+          context.drawImage(surface.bitmap ?? surface.canvas, fromX, fromY, visibleWidth, visibleHeight,
+            originX + fromX * view.zoom, originY + fromY * view.zoom, visibleWidth * view.zoom, visibleHeight * view.zoom)
         }
-      } else {
-        context.drawImage(surface.bitmap ?? surface.canvas, fromX, fromY, visibleWidth, visibleHeight,
-          originX + fromX * view.zoom, originY + fromY * view.zoom, visibleWidth * view.zoom, visibleHeight * view.zoom)
       }
     }
     return surface
   }
 
-  /** Present a zoomed-out region from a device-resolution copy instead of
-   * resampling the whole document surface on every frame. */
-  private presentMinifiedView(context: RasterContext2D, region: CompositeRegionSurface, visible: SelectionRect, view: ViewState,
-    originX: number, originY: number, frameId: string, changes: readonly SelectionRect[] | null): boolean {
-    if (view.zoom >= 1) return false
-    const scale = normalizeCanvasDeviceScale(this.blitter.currentDevicePixelRatio)
-    return this.minifiedView.draw(context, region.canvas, {
-      key: `${this.namespace}:${frameId}:${region.x}:${region.y}`, zoom: view.zoom, scaleX: scale.x, scaleY: scale.y,
-      originX, originY, sourceX: visible.x - region.x, sourceY: visible.y - region.y,
-      sourceWidth: visible.width, sourceHeight: visible.height
-    }, changes)
-  }
-
+  /** Present a visible rectangle from its device-resolution copy. */
   private drawRegion(
     context: RasterContext2D,
     document: SpriteDocument,
@@ -832,11 +823,15 @@ export class CanvasCompositeCache {
     if (!livePreviewAlreadyPainted && !movingPlainRegion) this.scheduleSurfaceBitmap(region)
     if (render) {
       const axisAlignedView = Math.abs(view.rotation) < 0.000001 && !view.mirrored && !view.mirroredVertical
-      if (axisAlignedView && this.blitter.requiresAlignedPixelBlit(view.zoom) && !imageSmoothingEnabled) {
-        this.blitter.drawAlignedPixelRegion(context, region.bitmap ?? region.canvas, originX, originY, view.zoom, visible.x - x, visible.y - y, visible.x, visible.y, visible.width, visible.height)
-      } else if (!(axisAlignedView && !imageSmoothingEnabled && this.presentMinifiedView(context, region, visible, view, originX, originY, frameId, refresh))) {
-        context.drawImage(region.bitmap ?? region.canvas, visible.x - x, visible.y - y, visible.width, visible.height,
-          originX + visible.x * view.zoom, originY + visible.y * view.zoom, visible.width * view.zoom, visible.height * view.zoom)
+      const cacheable = axisAlignedView && !imageSmoothingEnabled && view.zoom < 1
+      if (!(cacheable && this.regionViewCache.draw(context, region.canvas, this.blitter, view.zoom, originX, originY,
+        { x: visible.x - x, y: visible.y - y, width: visible.width, height: visible.height, documentX: visible.x, documentY: visible.y }, refresh))) {
+        if (axisAlignedView && this.blitter.requiresAlignedPixelBlit(view.zoom) && !imageSmoothingEnabled) {
+          this.blitter.drawAlignedPixelRegion(context, region.bitmap ?? region.canvas, originX, originY, view.zoom, visible.x - x, visible.y - y, visible.x, visible.y, visible.width, visible.height)
+        } else {
+          context.drawImage(region.bitmap ?? region.canvas, visible.x - x, visible.y - y, visible.width, visible.height,
+            originX + visible.x * view.zoom, originY + visible.y * view.zoom, visible.width * view.zoom, visible.height * view.zoom)
+        }
       }
     }
     return region

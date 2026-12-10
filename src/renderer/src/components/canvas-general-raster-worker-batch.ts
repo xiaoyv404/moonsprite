@@ -1,8 +1,10 @@
 import type { GeneralStrokeMove } from './canvas-general-raster-worker-protocol'
 
-// A released pointer no longer constrains latency, so the remaining backlog may
-// travel in large messages instead of one frame-sized batch per animation frame.
-export const RELEASE_SAMPLES_PER_MOVE = 512
+// One message carries as much queued input as the sender has. The worker paints
+// in bounded slices and publishes after each one, so its acknowledgement stream
+// already paces the main thread; sizing messages per frame only added a round
+// trip per animation frame.
+export const STROKE_SAMPLES_PER_MOVE = 1024
 
 export interface StrokeSampleBatch {
   pointerType: string

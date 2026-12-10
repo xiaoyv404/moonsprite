@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { RELEASE_SAMPLES_PER_MOVE, takeStrokeSamples } from './canvas-general-raster-worker-batch'
+import { STROKE_SAMPLES_PER_MOVE, takeStrokeSamples } from './canvas-general-raster-worker-batch'
 import type { GeneralStrokeMove } from './canvas-general-raster-worker-protocol'
 
 const sample = (x: number) => ({ sample: { clientX: x, clientY: x, pointerType: 'mouse', pressure: undefined, previousPressure: undefined, pressureAvailable: false },
@@ -33,15 +33,17 @@ it('never mixes pointer types in one message', () => {
   expect(batch.nextMove).toBe(1)
 })
 
-it('drains a long released backlog in a few messages', () => {
+it('drains a long backlog without a round trip per sample', () => {
   const moves = queue(...Array.from({ length: 922 }, () => 1))
-  let cursor = 0, messages = 0
+  let cursor = 0, messages = 0, delivered = 0
   while (cursor < moves.length) {
-    const batch = takeStrokeSamples(moves, cursor, RELEASE_SAMPLES_PER_MOVE)!
+    const batch = takeStrokeSamples(moves, cursor, STROKE_SAMPLES_PER_MOVE)!
     cursor = batch.nextMove
+    delivered += batch.samples.length
     messages++
   }
-  expect(messages).toBe(2)
+  expect(messages).toBe(1)
+  expect(delivered).toBe(922)
 })
 
 it('returns nothing when the queue is exhausted', () => {

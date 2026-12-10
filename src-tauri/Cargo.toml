@@ -1,6 +1,6 @@
 [package]
 name = "moonsprite"
-version = "1.0.0-beta10"
+version = "1.0.0-beta11"
 description = "An original, source-available pixel art workstation for Windows and macOS."
 authors = ["MoonSprite contributors"]
 edition = "2021"

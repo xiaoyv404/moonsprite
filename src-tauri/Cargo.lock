@@ -2237,7 +2237,7 @@ dependencies = [
 
 [[package]]
 name = "moonsprite"
-version = "1.0.0-beta10"
+version = "1.0.0-beta11"
 dependencies = [
  "arboard",
  "dirs",

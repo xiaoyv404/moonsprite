@@ -1,0 +1,94 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "nestedGroups": 20,
+    "maximumDepth": 20,
+    "frames": 8,
+    "cels": 800,
+    "styledLayers": 8,
+    "content": "shared nonuniform-alpha RGBA, stroke/shadow and frame-specific z-index"
+  },
+  "residentRasterBytes": 67108864,
+  "baseline": "immediately preceding renderLayersFor; original-source hierarchy cache retained but proxy-document cache misses restored",
+  "method": "warmup and three alternating samples; identical dispatch overhead; real proxies and real pixels; counts measured separately",
+  "preparation": {
+    "batchesPerSample": 1024,
+    "samples": {
+      "baseline": [
+        {
+          "ms": 532.8821660000003,
+          "layers": 102400
+        },
+        {
+          "ms": 413.08670900000016,
+          "layers": 102400
+        },
+        {
+          "ms": 377.0222079999994,
+          "layers": 102400
+        }
+      ],
+      "optimized": [
+        {
+          "ms": 276.0215840000001,
+          "layers": 102400
+        },
+        {
+          "ms": 222.7764589999997,
+          "layers": 102400
+        },
+        {
+          "ms": 243.20424999999977,
+          "layers": 102400
+        }
+      ]
+    },
+    "baselineMedianMs": 413.08670900000016,
+    "optimizedMedianMs": 243.20424999999977,
+    "elapsedReductionRatio": 0.41125133125500857
+  },
+  "actualRegionComposition": {
+    "region": "4x4",
+    "batchesPerSample": 128,
+    "samples": {
+      "baseline": [
+        {
+          "ms": 68.08033299999988,
+          "checksum": 34688
+        },
+        {
+          "ms": 79.93929200000002,
+          "checksum": 34688
+        },
+        {
+          "ms": 78.08279199999924,
+          "checksum": 34688
+        }
+      ],
+      "optimized": [
+        {
+          "ms": 86.61054200000035,
+          "checksum": 34688
+        },
+        {
+          "ms": 62.930207999999766,
+          "checksum": 34688
+        },
+        {
+          "ms": 34.58033400000022,
+          "checksum": 34688
+        }
+      ]
+    },
+    "baselineMedianMs": 78.08279199999924,
+    "optimizedMedianMs": 62.930207999999766,
+    "elapsedReductionRatio": 0.19405791739618672
+  },
+  "separatelyCountedHierarchyBuilds": {
+    "baseline": 1024,
+    "optimized": 0
+  },
+  "scope": "complete renderLayersFor preparation and actual 4x4 region composition; new revision/frame each call; no full-frame claim",
+  "retention": "existing weak cache and structural ID snapshots reused; no new persistent cache or pixel copies"
+}

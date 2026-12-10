@@ -1,0 +1,95 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "styledLayers": 100,
+    "hiddenThroughAncestor": 75,
+    "nestedGroups": 20,
+    "maximumDepth": 5,
+    "frames": 8,
+    "cels": 800,
+    "content": "shared nonuniform-alpha RGBA, stroke/shadow, nested hidden branches and per-frame z-index"
+  },
+  "residentRasterBytes": 67108864,
+  "baseline": "immediately preceding styled proxy map, with accepted hierarchy cache identity retained",
+  "method": "warmup; three alternating samples; identical factory dispatch; real proxies and pixels; counts measured separately",
+  "preparation": {
+    "batchesPerSample": 512,
+    "samples": {
+      "baseline": [
+        {
+          "ms": 430.21624999999995,
+          "layers": 12800
+        },
+        {
+          "ms": 367.28949999999986,
+          "layers": 12800
+        },
+        {
+          "ms": 400.3668749999997,
+          "layers": 12800
+        }
+      ],
+      "optimized": [
+        {
+          "ms": 190.16708299999982,
+          "layers": 12800
+        },
+        {
+          "ms": 168.90191600000026,
+          "layers": 12800
+        },
+        {
+          "ms": 177.64849999999979,
+          "layers": 12800
+        }
+      ]
+    },
+    "baselineMedianMs": 400.3668749999997,
+    "optimizedMedianMs": 177.64849999999979,
+    "elapsedReductionRatio": 0.5562857191919288
+  },
+  "actualRegionComposition": {
+    "region": "4x4",
+    "batchesPerSample": 128,
+    "samples": {
+      "baseline": [
+        {
+          "ms": 84.4716670000007,
+          "checksum": 34688
+        },
+        {
+          "ms": 112.88720900000044,
+          "checksum": 34688
+        },
+        {
+          "ms": 117.68904199999997,
+          "checksum": 34688
+        }
+      ],
+      "optimized": [
+        {
+          "ms": 60.50891600000068,
+          "checksum": 34688
+        },
+        {
+          "ms": 61.878083999999944,
+          "checksum": 34688
+        },
+        {
+          "ms": 53.20820800000001,
+          "checksum": 34688
+        }
+      ]
+    },
+    "baselineMedianMs": 112.88720900000044,
+    "optimizedMedianMs": 60.50891600000068,
+    "elapsedReductionRatio": 0.46398784648843217
+  },
+  "separatelyCountedStyleProxyPreparationsPerPlan": {
+    "baseline": 100,
+    "optimized": 25
+  },
+  "scope": "complete styled plan preparation and actual 4x4 composition; revision/frame change every call; no full-frame latency claim",
+  "retention": "temporary source set only; no persistent visibility cache or pixel copies; hidden pending edits retained until reveal"
+}

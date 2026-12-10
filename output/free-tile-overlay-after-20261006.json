@@ -1,0 +1,14 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "repeatCopies": 64,
+    "overlay": "256x256 RGBA"
+  },
+  "oldMs": 132.94220899999982,
+  "optimizedMs": 3.2147909999998774,
+  "speedup": 41.353297617171656,
+  "allocatedPixelsBefore": 16777216,
+  "allocatedPixelsAfter": 262144
+}

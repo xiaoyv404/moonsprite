@@ -1,0 +1,17 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "cels": 800,
+    "content": "linked animation cels"
+  },
+  "calls": 51200,
+  "baselineLinearScans": 102400,
+  "cachedMapBuilds": 1,
+  "baselineHits": 102400,
+  "optimizedHits": 102400,
+  "baselineMs": 257.87525000000005,
+  "optimizedMs": 41.362458999999944,
+  "elapsedReductionRatio": 0.8396028350917742
+}

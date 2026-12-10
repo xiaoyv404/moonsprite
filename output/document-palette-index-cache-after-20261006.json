@@ -1,0 +1,16 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "content": "indexed palette, 256 entries"
+  },
+  "calls": 25600,
+  "baselineSetAllocations": 25600,
+  "cachedSetAllocations": 1,
+  "reusedCalls": 25600,
+  "baselineIds": 6528000,
+  "optimizedMs": 1.3686670000001868,
+  "baselineMs": 295.86854200000016,
+  "elapsedReductionRatio": 0.9953740705559695
+}

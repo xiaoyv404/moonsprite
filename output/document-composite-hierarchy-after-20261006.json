@@ -1,0 +1,50 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "nestedGroups": 20,
+    "maximumGroupDepth": 5,
+    "frames": 8,
+    "cels": 800,
+    "content": "shared nonuniform-alpha RGBA raster, clipping layers and frame-specific z-index"
+  },
+  "scope": "complete composite stack preparation; excludes pixel rendering",
+  "baseline": "previous stack builder with accepted z-index cache",
+  "residentRasterBytes": 67108864,
+  "batchesPerSample": 1024,
+  "warmupBatchesPerVariant": 1024,
+  "samples": {
+    "baseline": [
+      {
+        "ms": 235.26570900000024,
+        "roots": 4096
+      },
+      {
+        "ms": 368.30283299999974,
+        "roots": 4096
+      },
+      {
+        "ms": 259.7125409999999,
+        "roots": 4096
+      }
+    ],
+    "optimized": [
+      {
+        "ms": 86.1440419999999,
+        "roots": 4096
+      },
+      {
+        "ms": 66.05600000000004,
+        "roots": 4096
+      },
+      {
+        "ms": 76.44708300000002,
+        "roots": 4096
+      }
+    ]
+  },
+  "baselineMedianMs": 259.7125409999999,
+  "optimizedMedianMs": 76.44708300000002,
+  "elapsedReductionRatio": 0.7056473179706788,
+  "allFrameStackSignaturesEqual": true
+}

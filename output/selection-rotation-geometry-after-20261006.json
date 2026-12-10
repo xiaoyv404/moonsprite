@@ -1,0 +1,114 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "cels": 800,
+    "selection": "1024x1024 masked RGBA",
+    "content": "nonuniform colors, holes and partial alpha; active-frame rotation; other frame/cel surfaces unchanged"
+  },
+  "baseline": "preceding per-pixel trig preparation through the same shared geometry; identical factory spy per raster in both modes",
+  "method": "warmup; three alternating samples; three angles per sample; no cross-sample raster reuse; exact full-layer/raster comparison plus all-sample hashes",
+  "samples": {
+    "baseline": [
+      {
+        "previewMs": 1154.4650420000016,
+        "commitHistoryMs": 199.86929099999907,
+        "undoRedoMs": 17.95058400000198,
+        "totalMs": 1372.2849170000027,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      },
+      {
+        "previewMs": 1746.0219159999979,
+        "commitHistoryMs": 476.52337500000067,
+        "undoRedoMs": 60.89658200000122,
+        "totalMs": 2283.4418729999998,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      },
+      {
+        "previewMs": 1643.4385000000038,
+        "commitHistoryMs": 287.82691700000214,
+        "undoRedoMs": 70.08533199999874,
+        "totalMs": 2001.3507490000047,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      }
+    ],
+    "optimized": [
+      {
+        "previewMs": 790.1673749999991,
+        "commitHistoryMs": 156.11641599999894,
+        "undoRedoMs": 59.285792999997284,
+        "totalMs": 1005.5695839999953,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      },
+      {
+        "previewMs": 725.6344170000011,
+        "commitHistoryMs": 175.77091700000165,
+        "undoRedoMs": 38.08445799999572,
+        "totalMs": 939.4897919999985,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      },
+      {
+        "previewMs": 1221.6167079999977,
+        "commitHistoryMs": 295.6947919999984,
+        "undoRedoMs": 36.00158299999748,
+        "totalMs": 1553.3130829999936,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      }
+    ]
+  },
+  "preview": {
+    "baselineMedianMs": 1643.4385000000038,
+    "optimizedMedianMs": 790.1673749999991
+  },
+  "total": {
+    "baselineMedianMs": 2001.3507490000047,
+    "optimizedMedianMs": 1005.5695839999953
+  },
+  "previewReductionRatio": 0.5191986952964791,
+  "totalReductionRatio": 0.4975545468467042,
+  "memory": "two ephemeral geometry records and two closures per raster; pixel buffers and history representation unchanged",
+  "scope": "real core preview, apply, history creation, undo and redo; excludes capture, Store/React, multi-layer composition and browser frame scheduling"
+}

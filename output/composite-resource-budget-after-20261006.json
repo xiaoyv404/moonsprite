@@ -1,0 +1,14 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "layerSurface": "1024x1024 RGBA"
+  },
+  "beforeCombinedBudgetBytes": 201326592,
+  "afterCombinedBudgetBytes": 134217728,
+  "reservedSurfaceBytes": 67108864,
+  "sourceBudgetBytes": 67108864,
+  "sourceSlots": 16,
+  "combinedReductionRatio": 0.33333333333333337
+}

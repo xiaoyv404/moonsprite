@@ -1,0 +1,31 @@
+{
+  "scenario": {
+    "width": 4096,
+    "height": 4096,
+    "layers": 100,
+    "frames": 8,
+    "masks": 20,
+    "layerPixels": "256x256 RGBA"
+  },
+  "baseline": {
+    "medianMs": 31.54,
+    "samplesMs": [
+      21.69,
+      48,
+      21.22,
+      31.54,
+      33.84
+    ]
+  },
+  "optimized": {
+    "medianMs": 10.18,
+    "samplesMs": [
+      11.28,
+      24.83,
+      10.18,
+      6.66,
+      7.37
+    ]
+  },
+  "speedup": 3.1
+}

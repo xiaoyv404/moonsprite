@@ -1,0 +1,16 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "content": "indexed multi-layer frame composite"
+  },
+  "calls": 25600,
+  "baselineMapAllocations": 25600,
+  "cachedMapAllocations": 1,
+  "reusedCalls": 25600,
+  "baselineEntries": 6553600,
+  "optimizedMs": 2.3150419999999485,
+  "baselineMs": 398.60524999999984,
+  "elapsedReductionRatio": 0.9941921437311727
+}

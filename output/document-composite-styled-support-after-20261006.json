@@ -1,0 +1,94 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "nestedGroups": 20,
+    "maximumGroupDepth": 20,
+    "frames": 8,
+    "cels": 800,
+    "styledLayers": 8,
+    "content": "shared nonuniform-alpha RGBA raster, stroke/shadow, normal groups and per-frame z-index"
+  },
+  "baseline": "immediately preceding renderer, including accepted hierarchy and styled-group plan caches",
+  "residentRasterBytes": 67108864,
+  "supportValidation": {
+    "batchesPerSample": 2048,
+    "samples": {
+      "baseline": [
+        {
+          "ms": 334.1572920000001,
+          "rejected": 0
+        },
+        {
+          "ms": 292.8057920000001,
+          "rejected": 0
+        },
+        {
+          "ms": 295.49870899999996,
+          "rejected": 0
+        }
+      ],
+      "optimized": [
+        {
+          "ms": 11.73758399999997,
+          "rejected": 0
+        },
+        {
+          "ms": 6.768207999999959,
+          "rejected": 0
+        },
+        {
+          "ms": 0.6039999999998145,
+          "rejected": 0
+        }
+      ]
+    },
+    "baselineMedianMs": 295.49870899999996,
+    "optimizedMedianMs": 6.768207999999959,
+    "elapsedReductionRatio": 0.9770956427427235
+  },
+  "fullRenderLayersForPreparation": {
+    "batchesPerSample": 256,
+    "newRevisionEachCall": true,
+    "samples": {
+      "baseline": [
+        {
+          "ms": 122.64733299999989,
+          "layers": 25600
+        },
+        {
+          "ms": 150.938083,
+          "layers": 25600
+        },
+        {
+          "ms": 163.8314580000001,
+          "layers": 25600
+        }
+      ],
+      "optimized": [
+        {
+          "ms": 74.6862500000002,
+          "layers": 25600
+        },
+        {
+          "ms": 97.26979200000005,
+          "layers": 25600
+        },
+        {
+          "ms": 60.49100000000044,
+          "layers": 25600
+        }
+      ]
+    },
+    "baselineMedianMs": 150.938083,
+    "optimizedMedianMs": 74.6862500000002,
+    "elapsedReductionRatio": 0.5051861762415506
+  },
+  "scope": "support validation and full real renderLayersFor preparation; excludes pixel rasterization and end-to-end frame timing",
+  "separatelyCountedVisibilityCallsPerValidation": {
+    "baseline": 120,
+    "optimized": 0
+  },
+  "method": "warm up both variants; three alternating samples; unchanged full dispatch with identical spy overhead in both variants",
+  "addedPersistentCachesOrPixelCopies": 0
+}

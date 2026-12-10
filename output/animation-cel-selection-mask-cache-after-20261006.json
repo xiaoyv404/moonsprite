@@ -1,0 +1,26 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "cels": 800,
+    "content": "one shared RGBA surface with 1024x1024 non-rectangular content"
+  },
+  "calls": 64,
+  "sampledCels": 64,
+  "distinctFramesSampled": 8,
+  "storageBytes": 67108864,
+  "baseline": "previous optimization: cached bounds plus pixel mask scan per call",
+  "baselineMaskBuilds": 64,
+  "optimizedBoundsScans": 0,
+  "warmBoundsProvided": true,
+  "optimizedMaskBuilds": 1,
+  "optimizedCacheHits": 63,
+  "retainedCacheBytes": 4194304,
+  "totalMaskCacheBudgetBytes": 4194304,
+  "optimizedMaskCopies": 64,
+  "baselineMs": 6584.996958000001,
+  "optimizedMs": 183.22091700000055,
+  "elapsedReductionRatio": 0.972176005825271,
+  "resultsEquivalent": true
+}

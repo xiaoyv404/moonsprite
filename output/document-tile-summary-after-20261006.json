@@ -1,0 +1,72 @@
+{
+  "scenario": {
+    "canvas": [
+      4096,
+      4096
+    ],
+    "layers": 100,
+    "frames": 8,
+    "uniqueLinkedBuffers": 2,
+    "rasterBytes": 134217728,
+    "content": "empty tiles, transparent palette IDs, sparse opaque/translucent edge pixels",
+    "renderViewport": [
+      256,
+      256
+    ]
+  },
+  "coldFullLayerQuery": {
+    "beforeMs": 201.32129200000008,
+    "afterMs": 91.19729099999995,
+    "tiles": 2048
+  },
+  "repeatedViewportQueries": {
+    "callsPerSample": 12800,
+    "beforeMs": 220.49566600000026,
+    "afterMs": 51.84783400000015,
+    "reduction": 0.7648578090419242,
+    "samples": [
+      {
+        "beforeMs": 241.91108299999996,
+        "afterMs": 70.97524999999996
+      },
+      {
+        "beforeMs": 220.49566600000026,
+        "afterMs": 51.19929200000024
+      },
+      {
+        "beforeMs": 262.4797500000004,
+        "afterMs": 52.55083400000012
+      },
+      {
+        "beforeMs": 213.68708300000026,
+        "afterMs": 51.84783400000015
+      },
+      {
+        "beforeMs": 202.82533300000068,
+        "afterMs": 50.45325000000048
+      }
+    ]
+  },
+  "eightFrameComposite": {
+    "beforeMs": 579.4905410000001,
+    "afterMs": 309.0540000000001,
+    "reduction": 0.46667981936913094,
+    "samples": [
+      {
+        "beforeMs": 627.8039170000002,
+        "afterMs": 309.0540000000001
+      },
+      {
+        "beforeMs": 537.33025,
+        "afterMs": 305.06204199999956
+      },
+      {
+        "beforeMs": 579.4905410000001,
+        "afterMs": 359.4043330000004
+      }
+    ]
+  },
+  "summaryBytesPer4KLayer": 1024,
+  "renderedPixelsEqualForAllEightFrames": true,
+  "scope": "CPU tile queries and real raster composition; not desktop GPU or end-to-end interaction latency"
+}

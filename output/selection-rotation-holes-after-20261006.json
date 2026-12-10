@@ -1,0 +1,168 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "cels": 800,
+    "selection": "1024x1024 masked RGBA",
+    "content": "nonuniform colors, holes and partial alpha; active-frame rotation; other frame/cel surfaces unchanged"
+  },
+  "baseline": "frozen immediately preceding dense-scan rasterizer, with compiled geometry in both modes; identical raster dispatch spy",
+  "method": "warmup; three alternating samples; three angles per sample; no cross-sample raster reuse; exact full-layer/raster comparison plus all-sample hashes",
+  "samples": {
+    "baseline": [
+      {
+        "previewMs": 483.7020000000002,
+        "commitHistoryMs": 174.08870800000113,
+        "undoRedoMs": 9.705041999999594,
+        "totalMs": 667.495750000001,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      },
+      {
+        "previewMs": 490.76820699999735,
+        "commitHistoryMs": 108.62579299999925,
+        "undoRedoMs": 3.9962089999989985,
+        "totalMs": 603.3902089999956,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      },
+      {
+        "previewMs": 614.1506250000039,
+        "commitHistoryMs": 117.31108300000233,
+        "undoRedoMs": 52.3747489999987,
+        "totalMs": 783.8364570000049,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      }
+    ],
+    "optimized": [
+      {
+        "previewMs": 507.84987600000113,
+        "commitHistoryMs": 121.58904199999961,
+        "undoRedoMs": 7.7303340000025855,
+        "totalMs": 637.1692520000033,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      },
+      {
+        "previewMs": 488.52399999999943,
+        "commitHistoryMs": 109.40029299999878,
+        "undoRedoMs": 6.703915999998571,
+        "totalMs": 604.6282089999968,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      },
+      {
+        "previewMs": 447.29570800000147,
+        "commitHistoryMs": 121.02737500000148,
+        "undoRedoMs": 5.136415000000852,
+        "totalMs": 573.4594980000038,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      }
+    ]
+  },
+  "preview": {
+    "baselineMedianMs": 490.76820699999735,
+    "optimizedMedianMs": 488.52399999999943
+  },
+  "total": {
+    "baselineMedianMs": 667.495750000001,
+    "optimizedMedianMs": 604.6282089999968
+  },
+  "actualHoleFilling": {
+    "region": "1280x1280",
+    "initialHoleCount": 59306,
+    "batchesPerSample": 8,
+    "method": "real pre-fill raster and holes captured from production; three warmups and five alternating samples; identical output/scratch sizes; initialization excluded from stage timing",
+    "baseline": [
+      {
+        "ms": 77.58733000000029,
+        "checksPerRaster": 4915200
+      },
+      {
+        "ms": 94.42037400000117,
+        "checksPerRaster": 4915200
+      },
+      {
+        "ms": 71.78674899999987,
+        "checksPerRaster": 4915200
+      },
+      {
+        "ms": 59.733917999998084,
+        "checksPerRaster": 4915200
+      },
+      {
+        "ms": 71.94445899999937,
+        "checksPerRaster": 4915200
+      }
+    ],
+    "optimized": [
+      {
+        "ms": 20.631000000001222,
+        "checksPerRaster": 60723
+      },
+      {
+        "ms": 12.933416000001671,
+        "checksPerRaster": 60723
+      },
+      {
+        "ms": 13.997623999999632,
+        "checksPerRaster": 60723
+      },
+      {
+        "ms": 15.435957000000599,
+        "checksPerRaster": 60723
+      },
+      {
+        "ms": 12.27520800000093,
+        "checksPerRaster": 60723
+      }
+    ],
+    "baselineMedianMs": 71.94445899999937,
+    "optimizedMedianMs": 13.997623999999632,
+    "reductionRatio": 0.805438470251062
+  },
+  "previewReductionRatio": 0.004572845119117375,
+  "totalReductionRatio": 0.09418418169704312,
+  "acceptance": "hole-filling stage reduction and exact pixels; complete core pipeline timings are observational and below a reliable gain threshold",
+  "memory": "same two area-sized Uint32 buffers (8 bytes per destination pixel); partition in place; no added pixel buffers or persistent cache",
+  "scope": "real core preview, apply, history creation, undo and redo; excludes capture, Store/React, multi-layer composition and browser frame scheduling"
+}

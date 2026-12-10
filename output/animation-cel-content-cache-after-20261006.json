@@ -1,0 +1,19 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "cels": 800,
+    "content": "two shared RGBA storage buffers with tail pixels"
+  },
+  "calls": 64,
+  "storageBytes": 134217728,
+  "baselineScans": 64,
+  "optimizedScans": 2,
+  "optimizedCacheHits": 62,
+  "optimizedCacheMisses": 2,
+  "baselineMs": 7645.596458000001,
+  "optimizedMs": 267.8356669999994,
+  "elapsedReductionRatio": 0.9649686367216324,
+  "revisionInvalidationVerified": true
+}

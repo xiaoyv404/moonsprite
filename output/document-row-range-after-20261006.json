@@ -1,0 +1,13 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "content": "sparse RGBA with edge pixels"
+  },
+  "updates": 100,
+  "baselineRowsVisited": 409600,
+  "optimizedRowsVisited": 100,
+  "rowsVisitedReductionRatio": 0.999755859375,
+  "optimizedMs": 22.6697079999999
+}

@@ -1,0 +1,13 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "fullSurface": "2048x2048 RGBA",
+    "regionSurface": "1024x1024 RGBA"
+  },
+  "separateUpperBoundBytes": 83886080,
+  "sharedBudgetBytes": 67108864,
+  "sharedEntryCount": 7,
+  "reductionRatio": 0.19999999999999996
+}

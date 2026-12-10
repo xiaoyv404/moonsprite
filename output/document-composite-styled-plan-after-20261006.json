@@ -1,0 +1,58 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "nestedGroups": 20,
+    "maximumGroupDepth": 5,
+    "frames": 8,
+    "cels": 800,
+    "styledLayers": 8,
+    "content": "shared nonuniform-alpha RGBA raster, stroke/shadow, group multiply/opacity, per-frame z-index"
+  },
+  "scope": "complete renderStackFor planning with real styled proxy refresh; excludes pixel rasterization and end-to-end frame timing",
+  "baseline": "immediately preceding implementation including accepted hierarchy, mask and z-index optimizations",
+  "residentRasterBytes": 67108864,
+  "batchesPerSample": 2048,
+  "requestsPerFrame": 32,
+  "frameTransitionsPerSample": 64,
+  "warmupBatchesPerVariant": 2048,
+  "samples": {
+    "baseline": [
+      {
+        "ms": 440.4430000000002,
+        "roots": 8192
+      },
+      {
+        "ms": 491.9903330000002,
+        "roots": 8192
+      },
+      {
+        "ms": 444.451,
+        "roots": 8192
+      }
+    ],
+    "optimized": [
+      {
+        "ms": 108.14933299999984,
+        "roots": 8192
+      },
+      {
+        "ms": 121.15987500000028,
+        "roots": 8192
+      },
+      {
+        "ms": 275.38570800000025,
+        "roots": 8192
+      }
+    ]
+  },
+  "baselineMedianMs": 444.451,
+  "optimizedMedianMs": 121.15987500000028,
+  "elapsedReductionRatio": 0.7273943021840421,
+  "separatelyCountedPlanBuilds": {
+    "baseline": 2112,
+    "optimized": 128
+  },
+  "retainedPlans": "one validated source tree per live document, replaced on revision/frame changes; no pixel copies",
+  "allFrameStackSignaturesEqual": true
+}

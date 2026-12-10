@@ -1,0 +1,53 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "cels": 800,
+    "content": "shared nonuniform-alpha RGBA raster and seven-link cel chains"
+  },
+  "scope": "z-index planning, excluding raster composition",
+  "residentRasterBytes": 67108864,
+  "batchesPerSample": 2048,
+  "warmupBatchesPerVariant": 2048,
+  "samples": {
+    "baseline": [
+      {
+        "ms": 280.8808329999997,
+        "hits": 204800,
+        "sum": -36864
+      },
+      {
+        "ms": 236.69233299999996,
+        "hits": 204800,
+        "sum": -36864
+      },
+      {
+        "ms": 195.4446250000001,
+        "hits": 204800,
+        "sum": -36864
+      }
+    ],
+    "optimized": [
+      {
+        "ms": 38.8169170000001,
+        "hits": 204800,
+        "sum": -36864
+      },
+      {
+        "ms": 41.49904199999992,
+        "hits": 204800,
+        "sum": -36864
+      },
+      {
+        "ms": 61.593417000000045,
+        "hits": 204800,
+        "sum": -36864
+      }
+    ]
+  },
+  "baselineMedianMs": 236.69233299999996,
+  "optimizedMedianMs": 41.49904199999992,
+  "elapsedReductionRatio": 0.824670949523321,
+  "allFrameMapsEqual": true
+}

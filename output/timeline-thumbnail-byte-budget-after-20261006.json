@@ -1,0 +1,12 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "thumbnail": "128x128 RGBA"
+  },
+  "beforeBytes": 52428800,
+  "afterBytes": 13107200,
+  "perStorageBudgetBytes": 131072,
+  "reductionRatio": 0.75
+}

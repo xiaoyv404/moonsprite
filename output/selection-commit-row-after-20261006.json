@@ -1,0 +1,119 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "cels": 800,
+    "selection": "1024x1024 masked RGBA",
+    "content": "nonuniform colors, holes and partial alpha; active-frame rotation; other frame/cel surfaces unchanged"
+  },
+  "baseline": "frozen preceding commit; identical optimized raster and history algorithms in both modes; identical commit dispatch spy",
+  "method": "warmup; three alternating samples; three angles per sample; no cross-sample raster reuse; exact full-layer/raster comparison plus all-sample hashes",
+  "samples": {
+    "baseline": [
+      {
+        "previewMs": 726.0196250000008,
+        "commitHistoryMs": 343.166874999999,
+        "undoRedoMs": 35.307456999998976,
+        "totalMs": 1104.4939569999988,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      },
+      {
+        "previewMs": 1696.519916000001,
+        "commitHistoryMs": 544.7688749999943,
+        "undoRedoMs": 121.77716700000019,
+        "totalMs": 2363.0659579999956,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      },
+      {
+        "previewMs": 927.239791,
+        "commitHistoryMs": 430.49995800000033,
+        "undoRedoMs": 144.64208299999882,
+        "totalMs": 1502.3818319999991,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      }
+    ],
+    "optimized": [
+      {
+        "previewMs": 576.2040010000001,
+        "commitHistoryMs": 168.95941700000003,
+        "undoRedoMs": 33.74595800000316,
+        "totalMs": 778.9093760000032,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      },
+      {
+        "previewMs": 632.7556660000009,
+        "commitHistoryMs": 194.80529200000092,
+        "undoRedoMs": 51.66887400000087,
+        "totalMs": 879.2298320000027,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      },
+      {
+        "previewMs": 785.2985829999998,
+        "commitHistoryMs": 187.63808399999834,
+        "undoRedoMs": 135.7503330000036,
+        "totalMs": 1108.6870000000017,
+        "hashes": [
+          846794197,
+          4278446346,
+          3759353265,
+          662625609,
+          1349703907,
+          1920833898
+        ]
+      }
+    ]
+  },
+  "preview": {
+    "baselineMedianMs": 927.239791,
+    "optimizedMedianMs": 632.7556660000009
+  },
+  "commitHistory": {
+    "baselineMedianMs": 430.49995800000033,
+    "optimizedMedianMs": 187.63808399999834
+  },
+  "total": {
+    "baselineMedianMs": 1502.3818319999991,
+    "optimizedMedianMs": 879.2298320000027
+  },
+  "commitHistoryReductionRatio": 0.5641391351773415,
+  "previewReductionRatio": 0.3175921998369018,
+  "totalReductionRatio": 0.41477604875615715,
+  "memory": "no added pixel buffers; dense history representation and ownership unchanged; row calculations use scalar locals",
+  "scope": "real core preview, apply, history creation, undo and redo; excludes capture, Store/React, multi-layer composition and browser frame scheduling"
+}

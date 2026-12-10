@@ -1,0 +1,219 @@
+{
+  "baseline": "immediately preceding renderer including all previously accepted composite optimizations",
+  "method": "warmup, three alternating samples; operation counts measured separately",
+  "scenarios": [
+    {
+      "scenario": "flat-clipping",
+      "canvas": "4096x4096",
+      "layers": 100,
+      "groups": 0,
+      "frames": 8,
+      "cels": 800,
+      "maskSlots": 0,
+      "residentRasterBytes": 67108864,
+      "residentMaskBytes": 0,
+      "batchesPerSample": 1024,
+      "requestsPerFrame": 32,
+      "samples": {
+        "baseline": [
+          {
+            "ms": 75.6508329999997,
+            "accepted": 1024
+          },
+          {
+            "ms": 75.55658300000005,
+            "accepted": 1024
+          },
+          {
+            "ms": 60.186916999999994,
+            "accepted": 1024
+          }
+        ],
+        "optimized": [
+          {
+            "ms": 2.5898339999998825,
+            "accepted": 1024
+          },
+          {
+            "ms": 0.8997079999999187,
+            "accepted": 1024
+          },
+          {
+            "ms": 2.550333000000137,
+            "accepted": 1024
+          }
+        ]
+      },
+      "baselineMedianMs": 75.55658300000005,
+      "optimizedMedianMs": 2.550333000000137,
+      "elapsedReductionRatio": 0.9662460516511164,
+      "separatelyCountedSelectorCalls": {
+        "baseline": {
+          "clipping": 1024,
+          "masks": 1024
+        },
+        "optimized": {
+          "clipping": 32,
+          "masks": 32
+        }
+      },
+      "allFramePlansEqual": true,
+      "actualRegionComposition": null
+    },
+    {
+      "scenario": "flat-masks",
+      "canvas": "4096x4096",
+      "layers": 100,
+      "groups": 0,
+      "frames": 8,
+      "cels": 800,
+      "maskSlots": 400,
+      "residentRasterBytes": 67108864,
+      "residentMaskBytes": 67108864,
+      "batchesPerSample": 1024,
+      "requestsPerFrame": 32,
+      "samples": {
+        "baseline": [
+          {
+            "ms": 156.2937079999997,
+            "accepted": 1024
+          },
+          {
+            "ms": 149.95412499999975,
+            "accepted": 1024
+          },
+          {
+            "ms": 127.51524999999992,
+            "accepted": 1024
+          }
+        ],
+        "optimized": [
+          {
+            "ms": 10.967167000000245,
+            "accepted": 1024
+          },
+          {
+            "ms": 8.89758299999994,
+            "accepted": 1024
+          },
+          {
+            "ms": 4.111041999999998,
+            "accepted": 1024
+          }
+        ]
+      },
+      "baselineMedianMs": 149.95412499999975,
+      "optimizedMedianMs": 8.89758299999994,
+      "elapsedReductionRatio": 0.9406646332670078,
+      "separatelyCountedSelectorCalls": {
+        "baseline": {
+          "clipping": 1024,
+          "masks": 1024
+        },
+        "optimized": {
+          "clipping": 32,
+          "masks": 32
+        }
+      },
+      "allFramePlansEqual": true,
+      "actualRegionComposition": null
+    },
+    {
+      "scenario": "grouped-masks-clipping",
+      "canvas": "4096x4096",
+      "layers": 100,
+      "groups": 20,
+      "frames": 8,
+      "cels": 800,
+      "maskSlots": 400,
+      "residentRasterBytes": 67108864,
+      "residentMaskBytes": 67108864,
+      "batchesPerSample": 1024,
+      "requestsPerFrame": 32,
+      "samples": {
+        "baseline": [
+          {
+            "ms": 309.68316700000014,
+            "accepted": 0
+          },
+          {
+            "ms": 315.4727499999999,
+            "accepted": 0
+          },
+          {
+            "ms": 283.8250419999995,
+            "accepted": 0
+          }
+        ],
+        "optimized": [
+          {
+            "ms": 13.32958299999973,
+            "accepted": 0
+          },
+          {
+            "ms": 10.34545799999978,
+            "accepted": 0
+          },
+          {
+            "ms": 10.34979199999998,
+            "accepted": 0
+          }
+        ]
+      },
+      "baselineMedianMs": 309.68316700000014,
+      "optimizedMedianMs": 10.34979199999998,
+      "elapsedReductionRatio": 0.9665794169561693,
+      "separatelyCountedSelectorCalls": {
+        "baseline": {
+          "clipping": 1024,
+          "masks": 1024
+        },
+        "optimized": {
+          "clipping": 32,
+          "masks": 32
+        }
+      },
+      "allFramePlansEqual": true,
+      "actualRegionComposition": {
+        "region": "4x4",
+        "batchesPerSample": 128,
+        "requestsPerFrame": 16,
+        "samples": {
+          "baseline": [
+            {
+              "ms": 200.9183750000002,
+              "checksum": 32912
+            },
+            {
+              "ms": 159.59341700000004,
+              "checksum": 32912
+            },
+            {
+              "ms": 169.5589170000003,
+              "checksum": 32912
+            }
+          ],
+          "optimized": [
+            {
+              "ms": 124.14845800000057,
+              "checksum": 32912
+            },
+            {
+              "ms": 120.90066600000046,
+              "checksum": 32912
+            },
+            {
+              "ms": 150.6702920000007,
+              "checksum": 32912
+            }
+          ]
+        },
+        "baselineMedianMs": 169.5589170000003,
+        "optimizedMedianMs": 124.14845800000057,
+        "elapsedReductionRatio": 0.26781522200923025
+      }
+    }
+  ],
+  "scope": "route selection plus actual 4x4 region composition on grouped scenario; no full-canvas or frame-latency claim",
+  "retention": "one current revision/frame entry per weakly held document; live/full/dirty-source invalidation; no pixel copies"
+}

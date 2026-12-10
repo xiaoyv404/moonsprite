@@ -1,0 +1,55 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "groups": 20,
+    "frames": 8,
+    "cels": 800,
+    "masks": 960,
+    "content": "shared RGBA raster, nonuniform masks, seven-link mask chains"
+  },
+  "scope": "active mask planning, excluding pixel composition",
+  "residentRasterBytes": 134217728,
+  "batchesPerSample": 128,
+  "warmupBatchesPerVariant": 128,
+  "timingWithoutInstrumentation": true,
+  "samples": {
+    "baseline": [
+      {
+        "ms": 1223.1945,
+        "hits": 15360
+      },
+      {
+        "ms": 1170.1508750000003,
+        "hits": 15360
+      },
+      {
+        "ms": 1127.1526249999997,
+        "hits": 15360
+      }
+    ],
+    "optimized": [
+      {
+        "ms": 50.36341700000048,
+        "hits": 15360
+      },
+      {
+        "ms": 29.087125000000015,
+        "hits": 15360
+      },
+      {
+        "ms": 45.06162500000028,
+        "hits": 15360
+      }
+    ]
+  },
+  "idReadsMeasuredSeparately": {
+    "baseline": 13009920,
+    "optimized": 322560
+  },
+  "baselineMedianMs": 1170.1508750000003,
+  "optimizedMedianMs": 45.06162500000028,
+  "elapsedReductionRatio": 0.9614907564804408,
+  "idReadReductionRatio": 0.9752066115702479,
+  "allFrameMaskReferencesEqual": true
+}

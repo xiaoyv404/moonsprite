@@ -1,0 +1,16 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "content": "4096-tile tileset"
+  },
+  "calls": 51200,
+  "baselineLinearScans": 51200,
+  "cachedMapBuilds": 1,
+  "baselineSum": 104807424,
+  "optimizedSum": 104807424,
+  "baselineMs": 279.7299169999999,
+  "optimizedMs": 5.102333999999928,
+  "elapsedReductionRatio": 0.9817597843851649
+}

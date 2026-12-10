@@ -1,0 +1,97 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "hiddenThroughAncestor": 75,
+    "nestedGroups": 20,
+    "maximumDepth": 5,
+    "frames": 8,
+    "cels": 800,
+    "content": "shared nonuniform-alpha RGBA, nested blend/opacity, clipping, layer mask, hidden stroke/shadow"
+  },
+  "baseline": "previous eager leaf and group bounds evaluation, including all accepted composite optimizations",
+  "residentRasterBytes": 67108864,
+  "scope": "compileCompositePointSampler plus real 4x4 pixel sampling on every batch; no full-frame latency claim",
+  "batchesPerSample": 512,
+  "warmupBatchesPerVariant": 512,
+  "samples": {
+    "baseline": [
+      {
+        "ms": 372.1147500000002,
+        "checksum": 2557184
+      },
+      {
+        "ms": 320.53650000000016,
+        "checksum": 2557184
+      },
+      {
+        "ms": 317.57341599999927,
+        "checksum": 2557184
+      }
+    ],
+    "optimized": [
+      {
+        "ms": 315.50716599999987,
+        "checksum": 2557184
+      },
+      {
+        "ms": 264.85591699999986,
+        "checksum": 2557184
+      },
+      {
+        "ms": 263.19337499999983,
+        "checksum": 2557184
+      }
+    ]
+  },
+  "baselineMedianMs": 320.53650000000016,
+  "optimizedMedianMs": 264.85591699999986,
+  "elapsedReductionRatio": 0.1737105852219646,
+  "separatelyCountedSourceBoundsQueriesPerSampler": {
+    "baseline": {
+      "duringCompile": 100,
+      "afterTwoPoints": 100
+    },
+    "optimized": {
+      "duringCompile": 25,
+      "afterTwoPoints": 25
+    }
+  },
+  "allVisibleControl": {
+    "condition": "same current visible-path code in both modes; noise control, not a previous-code regression comparison",
+    "baselineMedianMs": 508.5350409999992,
+    "optimizedMedianMs": 529.9673750000002,
+    "samples": {
+      "baseline": [
+        {
+          "ms": 477.2202500000003,
+          "checksum": 2243584
+        },
+        {
+          "ms": 512.3332089999994,
+          "checksum": 2243584
+        },
+        {
+          "ms": 508.5350409999992,
+          "checksum": 2243584
+        }
+      ],
+      "optimized": [
+        {
+          "ms": 515.662292,
+          "checksum": 2243584
+        },
+        {
+          "ms": 529.9673750000002,
+          "checksum": 2243584
+        },
+        {
+          "ms": 617.083541,
+          "checksum": 2243584
+        }
+      ]
+    },
+    "deferredValuesAllocated": 0
+  },
+  "retention": "sampler-local values only; unchanged full node order and adjustment flags; no persistent document cache or pixel copies"
+}

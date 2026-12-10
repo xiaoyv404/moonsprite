@@ -1,0 +1,17 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "cels": 800,
+    "content": "linked playback cels"
+  },
+  "calls": 44800,
+  "baselineLookupBuilds": 44800,
+  "cachedLookupBuilds": 1,
+  "baselineHits": 44800,
+  "optimizedHits": 44800,
+  "baselineMs": 21296.7785,
+  "optimizedMs": 12.970540999998775,
+  "elapsedReductionRatio": 0.9993909622997676
+}

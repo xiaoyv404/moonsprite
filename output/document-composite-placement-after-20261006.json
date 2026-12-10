@@ -1,0 +1,57 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "styledLayers": 99,
+    "nestedGroups": 20,
+    "frames": 8,
+    "cels": 800,
+    "content": "dense nonuniform 4K background; distributed 32x32 sprites with holes, partial alpha, stroke, shadow and inner glow"
+  },
+  "correctness": {
+    "exactRegionComparisons": 33,
+    "region": "64x64",
+    "cases": "all frames, drag, cancellation, subsequent content edit"
+  },
+  "measurement": "warmup; three alternating samples; plan preparation plus actual 64x64 preview pixels; block counts measured separately",
+  "baseline": "correct cold-cache regeneration on every placement; not the broken stale-coordinate path",
+  "batchesPerSample": 32,
+  "samples": {
+    "baseline": [
+      {
+        "ms": 605.2607089999997,
+        "checksum": 8672
+      },
+      {
+        "ms": 624.6450830000003,
+        "checksum": 8672
+      },
+      {
+        "ms": 478.917958,
+        "checksum": 8672
+      }
+    ],
+    "optimized": [
+      {
+        "ms": 30.495249999999942,
+        "checksum": 8672
+      },
+      {
+        "ms": 24.505417000000307,
+        "checksum": 8672
+      },
+      {
+        "ms": 56.70049999999992,
+        "checksum": 8672
+      }
+    ]
+  },
+  "baselineMedianMs": 605.2607089999997,
+  "optimizedMedianMs": 30.495249999999942,
+  "elapsedReductionRatio": 0.949616339625971,
+  "blockRendersPerBatch": {
+    "baseline": 160,
+    "optimized": 0
+  },
+  "scope": "local move preview on a large distributed-content document; no full-frame or dense 100-layer latency claim"
+}

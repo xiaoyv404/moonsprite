@@ -1,0 +1,20 @@
+{
+  "layers": 100,
+  "frames": 1000,
+  "actualCels": 101,
+  "slots": 100000,
+  "visibleSlots": 300,
+  "updates": 20,
+  "before": {
+    "medianMs": 53.50304200000005,
+    "p95Ms": 89.61983299999997,
+    "slotReads": 2000000,
+    "retainedCellStates": 100000
+  },
+  "after": {
+    "medianMs": 2.334041999999954,
+    "p95Ms": 18.767915999999786,
+    "slotReads": 6000,
+    "retainedCellStates": 300
+  }
+}

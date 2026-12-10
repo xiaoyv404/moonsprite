@@ -1,0 +1,15 @@
+{
+  "scenario": {
+    "canvas": "4096x4096",
+    "layers": 100,
+    "frames": 8,
+    "quality": "high",
+    "encodedFrameBytes": 2097152
+  },
+  "inputFrames": 180,
+  "retainedFrames": 128,
+  "beforeBytes": 377487360,
+  "afterBytes": 268435456,
+  "budgetBytes": 268435456,
+  "reductionRatio": 0.28888888888888886
+}

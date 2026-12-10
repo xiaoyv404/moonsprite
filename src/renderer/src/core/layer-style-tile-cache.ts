@@ -69,7 +69,7 @@ export class LayerStyleTileCache {
         const rect = { x: bx * SIZE, y: by * SIZE, width: SIZE, height: SIZE }
         tile = { ...rect, pixels: render(rect) }
         entry.tiles.set(tileKey, tile)
-      } else refreshStyledLayerBlock(tile, render)
+      } else refreshStyledLayerBlock(tile, render, { x, y })
       return readRgbaPixel(tile.pixels, (y - by * SIZE) * SIZE + x - bx * SIZE)
     }
   }

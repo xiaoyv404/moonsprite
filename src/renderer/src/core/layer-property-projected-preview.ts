@@ -2,11 +2,28 @@ import type { SpriteDocument } from '@shared/types-document'
 import type { RasterLayer } from '@shared/types-layer'
 import type { SelectionRect } from '@shared/types-selection'
 import type { PropertyCompositeChange } from './layer-property-composite-cache'
-import { normalCompositeLayers } from './document-composite-plan'
+import { buildCompositeStack, normalCompositeLayers, type CompositeStackItem } from './document-composite-plan'
 import { compositeBufferWithModeInto } from './document-composite-raster'
 import { lazyRuntimeRasterForSurface, readSurfacePackedLocal } from './runtime-raster'
 import { publishedRaster } from './raster-storage/surface'
 import { packColor } from './raster'
+
+/** The topmost layer the stack still shows. Empty rasters are pruned from the
+ * composite plan, so preview ordering cannot be read from that plan. */
+const topmostVisibleLayerId = (document: SpriteDocument, owner = document): string | null => {
+  let topmost: string | null = null
+  const walk = (items: readonly CompositeStackItem[]): void => {
+    for (const item of items) {
+      if (item.kind === 'group') {
+        if (item.group.visible && item.group.opacity > 0) walk(item.children)
+        continue
+      }
+      if (item.layer.visible && item.layer.opacity > 0) topmost = item.layer.id
+    }
+  }
+  walk(buildCompositeStack(document, owner))
+  return topmost
+}
 
 /** Display-resolution sampling for a transient top-layer property preview.
  * Source pixels, the canonical compositor and exported images are untouched. */
@@ -32,8 +49,12 @@ export class LayerPropertyProjectedPreview {
     if (!this.backdrop || !this.source || !this.output) {
       // Include a fully transparent target in validation; fading through zero
       // must neither change the backdrop nor restart a 100-layer composite.
-      const layers = normalCompositeLayers({ ...document, layers: document.layers.map(layer => layer === target ? { ...layer, opacity: 1 } : layer) }, true)
-      if (!layers || layers.at(-1)?.id !== target.id) { this.clear(); return null }
+      const prepared = { ...document, layers: document.layers.map(layer => layer === target ? { ...layer, opacity: 1 } : layer) }
+      const layers = normalCompositeLayers(prepared, true, document)
+      // Fading through zero keeps the backdrop; a layer above the target would
+      // change it, while a proven-empty target is simply absent from the plan.
+      if (!layers || topmostVisibleLayerId(prepared, document) !== target.id) { this.clear(); return null }
+      const targetIndex = layers.findIndex(layer => layer.id === target.id)
       const backdrop = new Uint8ClampedArray(count * 4), source = new Uint8ClampedArray(count * 4)
       const xs = Int32Array.from({ length: width }, (_, x) => Math.floor(rect.x + (x + 0.5) * rect.width / width))
       const ys = Int32Array.from({ length: height }, (_, y) => Math.floor(rect.y + (y + 0.5) * rect.height / height))
@@ -42,6 +63,8 @@ export class LayerPropertyProjectedPreview {
         this.sampleLayer(layer, xs, ys, palette, source)
         if (layer.id !== target.id) compositeBufferWithModeInto(backdrop, source, layer.opacity, layer.blendMode)
       }
+      // An empty target is pruned from the plan: it contributes no source.
+      if (targetIndex < 0) source.fill(0)
       this.backdrop = backdrop; this.source = source; this.output = new Uint8ClampedArray(count * 4)
       this.document = document; this.key = key
     }

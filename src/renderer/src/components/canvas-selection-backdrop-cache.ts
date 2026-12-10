@@ -79,17 +79,19 @@ export class CanvasSelectionBackdropCache {
           if (tile) copyInto(tile.rect, tile.pixels)
           for (const missing of tile ? subtractRect(bounds, tile.rect) : [bounds]) copyInto(missing, compose(missing))
           tile = { rect: bounds, pixels }
+          // Only a replaced tile changes retained bytes; a warm tile that
+          // already covers the request stays booked at its current size.
+          while (this.bytes + tile.pixels.byteLength > this.maxBytes && this.tiles.size) {
+            const oldestKey = this.tiles.keys().next().value!
+            this.bytes -= this.tiles.get(oldestKey)!.pixels.byteLength
+            this.tiles.delete(oldestKey)
+          }
+          if (tile.pixels.byteLength <= this.maxBytes) {
+            this.tiles.set(tileKey, tile)
+            this.bytes += tile.pixels.byteLength
+          }
         }
         if (!tile) continue
-        while (this.bytes + tile.pixels.byteLength > this.maxBytes && this.tiles.size) {
-          const oldestKey = this.tiles.keys().next().value!
-          this.bytes -= this.tiles.get(oldestKey)!.pixels.byteLength
-          this.tiles.delete(oldestKey)
-        }
-        if (tile.pixels.byteLength <= this.maxBytes) {
-          this.tiles.set(tileKey, tile)
-          this.bytes += tile.pixels.byteLength
-        }
         for (let row = top; row < bottom; row++) {
           const from = ((row - tile.rect.y) * tile.rect.width + left - tile.rect.x) * 4
           output.set(tile.pixels.subarray(from, from + (right - left) * 4), ((row - rect.y) * rect.width + left - rect.x) * 4)

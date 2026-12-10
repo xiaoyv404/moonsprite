@@ -40,10 +40,18 @@ export function invalidateStyledLayerBlocks(cache: StyledLayerBlockCache, rect: 
   }
 }
 
-/** Recompute style pixels locally, retaining the rest of a warm 64px block. */
-export function refreshStyledLayerBlock(block: StyledLayerBlock, render: (rect: SelectionRect) => Uint8ClampedArray): StyledLayerBlock {
+/** Recompute style pixels locally, retaining the rest of a warm 64px block.
+ * A read of one warm pixel only refreshes the queued rect that covers it, so a
+ * distant edit never re-renders this region. */
+export function refreshStyledLayerBlock(block: StyledLayerBlock, render: (rect: SelectionRect) => Uint8ClampedArray,
+  at?: { x: number; y: number }): StyledLayerBlock {
   if (!block.dirtyRects) return block
+  const pending: SelectionRect[] = []
   for (const rect of block.dirtyRects) {
+    if (at && (at.x < rect.x || at.y < rect.y || at.x >= rect.x + rect.width || at.y >= rect.y + rect.height)) {
+      pending.push(rect)
+      continue
+    }
     const pixels = render(rect)
     for (let row = 0; row < rect.height; row++) {
       const source = row * rect.width * 4
@@ -51,7 +59,7 @@ export function refreshStyledLayerBlock(block: StyledLayerBlock, render: (rect: 
       block.pixels.set(pixels.subarray(source, source + rect.width * 4), target)
     }
   }
-  block.dirtyRects = undefined
+  block.dirtyRects = pending.length > 0 ? pending : undefined
   return block
 }
 

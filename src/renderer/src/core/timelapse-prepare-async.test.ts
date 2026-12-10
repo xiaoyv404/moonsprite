@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createDocument, createLayer, writeLayerColor } from './document'
+import { createDocument, createLayer, markLayerContentChanged, writeLayerColor } from './document'
 import { createDefaultLayerStyles } from './layer-styles'
 import { createTimelapseCaptureCache, prepareTimelapseSnapshot, prepareTimelapseSnapshotAsync } from './timelapse'
 import { freezeTimelapsePixels, freezeTimelapsePixelsAsync, materializeTimelapsePixels } from './timelapse-pixels'
@@ -52,7 +52,10 @@ describe('cooperative recording preparation', () => {
     const doc = createDocument('cancel patch', 256, 256, 'rgba', true)
     const cache = createTimelapseCaptureCache()
     await prepareTimelapseSnapshotAsync(doc, 1, { cache, contentRevision: 1 })
+    // A raw fill bypasses the tracked writers, so republish the content revision
+    // the compositor uses to distrust a previously proven empty raster.
     doc.layers[0].pixels.fill(180)
+    markLayerContentChanged(doc.layers[0])
     let checks = 0
     const cancelled = await prepareTimelapseSnapshotAsync(doc, 2, { cache, contentRevision: 2,
       contentInvalidation: { kind: 'region', fromRevision: 1, revision: 2, rect: { x: 0, y: 0, width: 256, height: 256 } }, shouldCommit: () => ++checks < 3 })
